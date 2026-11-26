@@ -6,10 +6,14 @@ import { useState, useEffect, useMemo } from "react";
 import type { Challenge, TradingAccount } from "@/services/types";
 import { publicAccountReference } from "@/lib/publicReferences";
 import { STAGE_FILTERS, STAGE_LABEL, filterAccounts, stageCounts, stageOf, type StageFilter } from "@/lib/accountList";
+import type { TradingGateway } from "@/engine/gateway";
+import { useLiveAccounts } from "@/hooks/use-live-accounts";
+import { LiveAccountLine, LiveAccountsSummary } from "@/components/LiveAccountsSummary";
+import { MAX_LIVE_ACCOUNTS } from "@/lib/liveAccountList";
 
 const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 
-export default function MyAccounts() {
+export default function MyAccounts({ gateway }: { gateway?: TradingGateway } = {}) {
   const { user } = useAuth();
   const userId = user?.userId;
   const [challenges, setChallenges] = useState<Challenge[]>([]);
@@ -38,6 +42,12 @@ export default function MyAccounts() {
     const matches = accounts.filter(a => a.challengeId === c.challengeId && (!c.brokerAccountId || [a.accountId, a.login].includes(String(c.brokerAccountId))));
     return matches.length === 1 ? matches[0] : null;
   };
+  // Live (evaluation, review, funded) FYNX Trade accounts in list order, read from the engine.
+  const live = useMemo(() => filterAccounts(visible, "all").flatMap(c => { const a = platformOf(c as Challenge); return a?.platform === "FYNX Trade" && stageOf(c.status) !== "ended" ? [{ challenge: c as Challenge, accountId: a.accountId }] : []; }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visible, accounts]);
+  const liveData = useLiveAccounts(live.map(x => x.accountId), gateway);
+  const liveIds = new Set(live.slice(0, MAX_LIVE_ACCOUNTS).map(x => x.accountId));
   if (error) return <div className="premium-card"><p role="alert">{error}</p><Link to="/dashboard/support">Contact support</Link></div>;
 
   if (loading) {
@@ -62,6 +72,7 @@ export default function MyAccounts() {
         <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="accounts-summary">
           {([["Accounts", String(counts.all)], ["Funded", String(counts.funded)], ["In evaluation", String(counts.evaluation)], ["Funded capital", fundedCapital ? usd(fundedCapital) : "—"]] as const).map(([k, v]) => <div key={k} className="premium-card !p-4"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="mt-1 text-xl font-bold">{v}</dd></div>)}
         </dl>
+        {live.length > 0 && <LiveAccountsSummary live={live} data={liveData} />}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Show accounts">
             {STAGE_FILTERS.map(f => <button key={f.id} type="button" onClick={() => setFilter(f.id)} aria-pressed={filter === f.id} disabled={f.id !== "all" && counts[f.id] === 0}
@@ -107,6 +118,7 @@ export default function MyAccounts() {
                   <p className="font-medium text-muted-foreground">{acc?.platform || "—"}</p>
                 </div>
               </div>
+              {onFynxTrade && liveIds.has(acc!.accountId) && liveData.status?.connected && <LiveAccountLine entry={liveData.entries[acc!.accountId]} startingBalance={ch.accountSize} />}
               <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-xs font-semibold">
                 {stage === "evaluation" && <Link to="/dashboard/objectives" className="text-muted-foreground hover:text-foreground">Objectives</Link>}
                 {stage === "funded" && <Link to="/dashboard/payouts" className="text-muted-foreground hover:text-foreground">Payouts</Link>}

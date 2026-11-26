@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-26 22:25 UTC — [autopilot] My Accounts: live balance and equity for every FYNX Trade account
+
+- **New on My Accounts** (https://www.fynxfunded.com/dashboard/accounts): a **"Live on FYNX Trade"** section with the totals across your FYNX Trade accounts: balance, equity, open profit/loss and open trades, plus a clear warning that names any account that has used 75% or more of a loss allowance or reached a limit.
+- Each FYNX Trade account card now has its own live line: balance, equity, open profit/loss, open and pending trades, closed result since the start, and how many dollars are left before the nearer loss limit. The card turns amber when a limit is close and red when one is reached.
+- Nothing is guessed: if a price is missing the figures say "Waiting for prices", totals are never shown half-filled, and if a refresh fails the last figures stay with a note. Figures refresh every 30 seconds, for up to 10 accounts, so the trading server is never overloaded.
+- Ready when the engine is connected: until then the section says plainly that the trading engine is not connected yet and shows no numbers. Nothing extra to switch on.
+
 ## 2026-11-26 18:30 UTC — [autopilot] Dashboard: live objectives from FYNX Trade, and a better My Accounts page
 
 - **New on the dashboard Objectives page** (https://www.fynxfunded.com/dashboard/objectives): **"Live objectives on FYNX Trade"**. For each FYNX Trade account it answers every objective straight from the trading server, refreshed every 10 seconds: profit target (closed profit of the target and how much is left), daily loss limit and maximum loss (dollars used of the allowance, how much room is left and the equity level where the account would close), trading days so far of the minimum, and the 40% best-day rule (with the total profit at which the best day would fit).
