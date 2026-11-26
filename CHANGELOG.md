@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-26 18:30 UTC — [autopilot] Dashboard: live objectives from FYNX Trade, and a better My Accounts page
+
+- **New on the dashboard Objectives page** (https://www.fynxfunded.com/dashboard/objectives): **"Live objectives on FYNX Trade"**. For each FYNX Trade account it answers every objective straight from the trading server, refreshed every 10 seconds: profit target (closed profit of the target and how much is left), daily loss limit and maximum loss (dollars used of the allowance, how much room is left and the equity level where the account would close), trading days so far of the minimum, and the 40% best-day rule (with the total profit at which the best day would fit).
+- A short headline says how many objectives are met, warns when a loss limit is close (75% or more of the allowance used), and says clearly when a limit was reached. When the target is met it says the result still goes to the official review.
+- Nothing is guessed: if the server has not sent a figure yet, or an open trade has no price, that objective says "Waiting". Until the engine is connected the card says so and shows no figures. Traders with several FYNX Trade accounts can switch between them.
+- **My Accounts page upgraded** (https://www.fynxfunded.com/dashboard/accounts): a summary at the top (accounts, funded, in evaluation, funded capital), filters by stage with counts (Funded, In evaluation, Passed · in review, Ended), a search box (by account reference, size such as "10k", or plan), funded accounts listed first, the platform of each account, and quick links on every account (Objectives, Payouts, Open FYNX Trade, account workspace).
+- Ready when the engine is connected: the live objectives fill in by themselves; nothing to switch on.
+
 ## 2026-11-20 22:40 UTC — [autopilot] Dashboard Payouts: payout readiness filled in from your own account
 
 - **New on the dashboard Payouts page** (https://www.fynxfunded.com/dashboard/payouts): **"Payout readiness for your account"**. For each funded account it answers the five published payout conditions by itself instead of asking the trader: trading days and net profit since the last approved payout (or since the account was funded) from the recorded trades, identity verification, and, for FYNX Trade accounts, whether trades are still open and whether a loss limit was broken, live from the trading server.

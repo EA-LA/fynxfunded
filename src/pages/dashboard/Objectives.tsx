@@ -1,13 +1,33 @@
 import { useTradingData } from "@/hooks/use-trading-data";
 import { Calculator, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { dataService } from "@/services/database";
+import type { Challenge, TradingAccount } from "@/services/types";
+import type { TradingGateway } from "@/engine/gateway";
+import LiveObjectivesCard, { fynxTradeAccounts } from "@/components/LiveObjectivesCard";
 import { challengeConfigs } from "@/lib/challengeConfig";
 import { riskPlannerLink } from "@/lib/riskPlanner";
 import GlossaryTip from "@/components/GlossaryTip";
 
-export default function Objectives() {
+export default function Objectives({ gateway }: { gateway?: TradingGateway } = {}) {
   const data = useTradingData();
+  const { user } = useAuth();
+  const userId = user?.userId;
+  // Only used to find accounts on FYNX Trade for the live objectives card.
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [accounts, setAccounts] = useState<TradingAccount[]>([]);
+  useEffect(() => {
+    setChallenges([]); setAccounts([]);
+    if (!userId) return;
+    let active = true;
+    Promise.all([dataService.getChallenges(userId), dataService.getAccounts(userId)])
+      .then(([c, a]) => { if (active) { setChallenges(c); setAccounts(a); } })
+      .catch(() => { /* the live card is extra; the recorded objectives still show */ });
+    return () => { active = false; };
+  }, [userId]);
+  const hasLive = fynxTradeAccounts(challenges, accounts).length > 0;
   const [plannedRisk,setPlannedRisk]=useState(1);
   const hasAccount=data.hasAccount;
   // The full planner only knows the published sizes; anything else opens on the $10K example.
@@ -58,9 +78,11 @@ export default function Objectives() {
 
       {!hasAccount && <div className="premium-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold">See the complete evaluation before you buy</p><p className="mt-1 text-sm text-muted-foreground">This is a clearly labeled $10K, 2-phase example. Your purchased plan replaces it automatically.</p></div><Link to="/challenges" className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Choose a challenge <ArrowRight size={14}/></Link></div>}
 
+      <LiveObjectivesCard challenges={challenges} accounts={accounts} gateway={gateway} />
+
       {data.loading && <p role="status">Loading evaluation records…</p>}
       {data.error && <p role="alert" className="rounded-lg border border-destructive/40 p-4 text-sm">{data.error}</p>}
-      {hasAccount && !data.objectives && <div className="premium-card"><h2 className="font-semibold">Evaluation not available</h2><p className="mt-2 text-sm text-muted-foreground">A verified evaluation of this account’s purchased rules and equity history has not been recorded. Closed trades alone cannot establish daily loss, maximum loss, or remaining risk allowance.</p></div>}
+      {hasAccount && !data.objectives && <div className="premium-card"><h2 className="font-semibold">Evaluation not available</h2><p className="mt-2 text-sm text-muted-foreground">A verified evaluation of this account’s purchased rules and equity history has not been recorded. Closed trades alone cannot establish daily loss, maximum loss, or remaining risk allowance.{hasLive ? " Your FYNX Trade account's live objectives are shown above." : ""}</p></div>}
       {hasAccount && data.objectives && <p className="text-sm text-muted-foreground">Recorded {new Date(data.evaluationAt).toLocaleString()}. This historical evaluation is not a live risk allowance.</p>}
       {/* Core Objectives */}
       <div className="grid gap-6">
