@@ -24,6 +24,7 @@ import { ticketRiskRule, tradeRiskFromSnapshot } from './trade-risk';
 import { tradeRiskRuleText } from '@/engine/trade-risk';
 import { hedgeHold, hedgingOff, ticketHedge } from './hedging';
 import { HEDGING_RULE_TEXT } from '@/engine/hedging';
+import { TARGET_STOP_RULE_TEXT, targetStopNote } from '@/engine/target-stop';
 import TicketRiskSize from './TicketRiskSize';
 import StatementBar from './StatementBar';
 import { engineLabel, useEngine, type EngineHandle } from './useEngine';
@@ -56,7 +57,7 @@ import { spreadOf } from './contract-spec';
 import { FOREX_HOURS, marketState } from '@/engine/hours';
 import { closedSentence, localAt, pairMarket, untilLabel, useNow, type PairMarket } from './market-hours';
 import type { GatewayStatus } from '@/engine/gateway';
-import { metricsGaps } from './live-account';
+import { accountClosedSentence, metricsGaps } from './live-account';
 import { tradeAccessError } from './account-limits';
 
 interface Account {
@@ -414,8 +415,10 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
   // Optional "no hedging" from the account's purchased rules: no buy and sell trades on one pair at once.
   const hedge = ticketHedge(engine.snapshot, pair.symbol, review);
   const hedgeBlocks = !!hedge?.blocks;
-  const canSend = !!(marketOpen && account?.tradingEnabled && engine.status?.execution && !engine.status.paused && !newsBlocks(news) && !weekendBlocks && !exposureBlocks && !riskBlocks && !hedgeBlocks && engine.snapshot && quote);
-  const holdReason = !marketOpen ? closedSentence(pair.symbol, market, now) : !account ? 'Open a purchased account to trade.' : !account.tradingEnabled ? (account.tradingHoldReason || 'Trading is not available yet.') : !engine.status?.connected ? 'Trading isn\u2019t connected yet.' : engine.status.paused ? pausedSentence(engine.status.paused, now) : newsBlocks(news) ? newsHoldSentence(news.active!, pair.symbol, now, undefined, news.holdPending) : weekendBlocks ? weekend!.text : exposureBlocks ? exposure!.text : riskBlocks ? riskRule!.text : hedgeBlocks ? hedge!.text : !quote ? `No live ${pair.symbol} price from the trading server.` : !engine.status.execution ? (engine.status.message || 'The trading server is not accepting orders right now.') : !engine.snapshot ? 'Loading this account from the trading server.' : '';
+  // An account the server closed (passed, loss limit, disabled) takes no new orders: say so instead of sending a refused order.
+  const closedAccount = accountClosedSentence(engine.snapshot?.state.status);
+  const canSend = !!(!closedAccount && marketOpen && account?.tradingEnabled && engine.status?.execution && !engine.status.paused && !newsBlocks(news) && !weekendBlocks && !exposureBlocks && !riskBlocks && !hedgeBlocks && engine.snapshot && quote);
+  const holdReason = !marketOpen ? closedSentence(pair.symbol, market, now) : !account ? 'Open a purchased account to trade.' : closedAccount ? closedAccount : !account.tradingEnabled ? (account.tradingHoldReason || 'Trading is not available yet.') : !engine.status?.connected ? 'Trading isn\u2019t connected yet.' : engine.status.paused ? pausedSentence(engine.status.paused, now) : newsBlocks(news) ? newsHoldSentence(news.active!, pair.symbol, now, undefined, news.holdPending) : weekendBlocks ? weekend!.text : exposureBlocks ? exposure!.text : riskBlocks ? riskRule!.text : hedgeBlocks ? hedge!.text : !quote ? `No live ${pair.symbol} price from the trading server.` : !engine.status.execution ? (engine.status.message || 'The trading server is not accepting orders right now.') : !engine.snapshot ? 'Loading this account from the trading server.' : '';
   const send = async () => {
     if (!review || !lots || !account || !quote || !trail.ok || !expiry.ok || !deviation.ok) return;
     // "End of today" is worked out at the moment of sending.
@@ -568,9 +571,11 @@ function Toolbox({ engine, pair, now, tab, setTab, account, accounts, loading, r
             ...(stopOutRule(engine.snapshot) !== null ? [['Margin stop out', stopOutRuleText(stopOutRule(engine.snapshot)!)]] : []),
             ...(tradeRiskFromSnapshot(engine.snapshot) ? [['Stop loss', tradeRiskRuleText(tradeRiskFromSnapshot(engine.snapshot)!, engine.snapshot?.metrics.balance)]] : []),
             ...(hedgingOff(engine.snapshot) ? [['Hedging', HEDGING_RULE_TEXT]] : []),
+            ...(engine.snapshot?.targetStop?.on === true ? [['When objectives are met', TARGET_STOP_RULE_TEXT]] : []),
           ].map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-muted-foreground">{k}</dt><dd className="text-right">{v}</dd></div>)}</dl>
           <p className="mt-2 text-xs text-muted-foreground">Rules recorded with your purchase. Viewing prices does not start a trading day.</p></div>}
         {engine.snapshot?.report && <TargetProgress report={engine.snapshot.report} />}
+        {targetStopNote(engine.snapshot) && <p role="status" data-testid="target-stop-note" className={`rounded-md p-2 text-xs ${engine.snapshot?.state.status === 'passed' ? 'bg-emerald-500/10' : 'bg-secondary/60 text-muted-foreground'}`}>{targetStopNote(engine.snapshot)}</p>}
         <div className="rounded-md border p-3"><p className="flex items-center gap-1.5 text-sm font-semibold"><Mail size={15} aria-hidden="true" />Account email</p><p className="mt-1 text-xs text-muted-foreground">After payment and account creation we email a secure link to this account. Sign in with your FYNX login; no trading password is emailed.</p>{account && <p role="status" className="mt-2 text-xs">{accountEmailStatus(account.accountEmailStatus)}</p>}</div>
       </div>
       {engine.snapshot && <div className="md:col-span-2"><DailyStatement accountId={engine.snapshot.state.accountId} closes={engine.snapshot.state.dayCloses} now={now} today={todayLow(engine.snapshot.state, engine.snapshot.metrics)} /></div>}

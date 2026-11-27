@@ -107,10 +107,12 @@ export function noticesFor(accountId: string, events: EngineEvent[], at: number,
           `The ${name} was reached at ${utc(at)}.${closed.length ? ` The trading server closed ${closed.length} open trade${closed.length === 1 ? "" : "s"} (result ${signed(net)}) and` : " The trading server"} cancelled any pending orders. The account takes no new trades.\nFYNX confirms the official result of your account; you will hear from us.`);
         break;
       }
-      case "target_reached":
+      case "target_reached": {
+        const stop = events.find((x): x is Extract<EngineEvent, { type: "target_stop" }> => x.type === "target_stop");
         add("target", "first", "Profit target reached on your FYNX Trade account",
-          `Your account reached its profit target with the minimum trading days and the best-day rule met (${utc(at)}).\nThis is not yet the official result: FYNX reviews the account before the next step.`);
+          `Your account reached its profit target with the minimum trading days and the best-day rule met (${utc(at)}).${stop ? `\nAs your account agreement says, trading on this phase has now stopped${stop.removed ? ` and ${stop.removed} waiting order${stop.removed === 1 ? " was" : "s were"} removed` : ""}.` : ""}\nThis is not yet the official result: FYNX reviews the account before the next step.`);
         break;
+      }
       case "limit_near": {
         const w = e.warning, name = w.limit === "daily" ? "daily loss limit" : "maximum loss limit";
         add("near", `${w.limit}:${w.tradingDay}`, `Close to your ${name}: ${money(w.room)} left`,

@@ -116,7 +116,7 @@ export function journalFor(events: EngineEvent[], before: AccountState, after: A
       case "order_cancelled": {
         const id = e.orderId, oco = e.reason === "oco", o = e.order ?? findOrder(id);
         const name = o ? orderName(o, digits) : `order #${id}`;
-        push("cancel", oco ? `${upper(name)} (#${id}) cancelled: its linked (OCO) order filled.` : `Cancelled ${name} (#${id}).`, o?.symbol, id);
+        push("cancel", oco ? `${upper(name)} (#${id}) cancelled: its linked (OCO) order filled.` : e.reason === "target" ? `${upper(name)} (#${id}) removed: every objective of this phase is met.` : `Cancelled ${name} (#${id}).`, o?.symbol, id);
         break;
       }
       case "order_expired":
@@ -144,6 +144,9 @@ export function journalFor(events: EngineEvent[], before: AccountState, after: A
         break;
       case "target_reached":
         push("account", "Profit target reached with the minimum trading days. This is not the official result: FYNX Funded reviews it.");
+        break;
+      case "target_stop":
+        push("rule", `Phase ended on its met objectives: trading on this account stopped${e.removed ? ` and ${e.removed} waiting order${e.removed === 1 ? " was" : "s were"} removed` : ""}. No new trades until FYNX Funded's review, which confirms the official result.`);
         break;
       case "day_reset":
         push("account", `New trading day ${e.tradingDay}: the daily loss limit restarts from a balance of ${plainMoney(e.dayStartBalance)}.`);

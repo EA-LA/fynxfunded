@@ -266,6 +266,14 @@ export interface RuleSet {
    * is open. Missing = hedging allowed (no such rule).
    */
   hedgingAllowed?: boolean;
+  /**
+   * Stop on target (src/engine/target-stop.ts): `true` = when the target
+   * report is ready (every objective met, no trade open) the engine removes
+   * waiting orders and sets the account to `passed` (`target_stop`); new
+   * orders are then refused until the official review. Ignored on funded
+   * accounts. Missing = the target is only reported (no such rule).
+   */
+  stopOnTarget?: boolean;
 }
 
 /** Where an account stands against its profit target, minimum days and consistency rule. */
@@ -550,7 +558,7 @@ export type EngineEvent =
   | { type: "position_opened"; position: Position }
   | { type: "order_placed"; order: PendingOrder }
   | { type: "order_triggered"; orderId: string; positionId: string }
-  | { type: "order_cancelled"; orderId: string; reason?: "oco"; order?: OcoCancelledOrder }
+  | { type: "order_cancelled"; orderId: string; reason?: "oco" | "target"; order?: OcoCancelledOrder | PendingOrder }
   | { type: "order_modified"; order: PendingOrder }
   | { type: "order_expired"; order: ExpiredOrder }
   | { type: "position_modified"; positionId: string }
@@ -558,6 +566,8 @@ export type EngineEvent =
   | { type: "position_closed"; deal: Deal }
   | { type: "account_breached"; reason: CloseReason }
   | { type: "target_reached" }
+  /** Stop on target: the phase was ended on its met objectives; `removed` waiting orders were cancelled. */
+  | { type: "target_stop"; removed: number }
   | { type: "day_reset"; tradingDay: string; dayStartBalance: number }
   | { type: "alert_added"; alert: PriceAlert }
   | { type: "alert_removed"; alertId: string }

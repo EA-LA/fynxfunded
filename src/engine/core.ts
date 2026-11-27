@@ -9,6 +9,7 @@ import { inWeekendCutoff, weekendCloseMessage } from "./weekend";
 import { stopOutFirst, stoppedOut } from "./stop-out";
 import { exposureLimits, stateExposureBreach, type ExposureState } from "./exposure";
 import { hedgeHoldsFill, hedgeProblem } from "./hedging";
+import { stopsOnTarget } from "./target-stop";
 import { changeRiskProblem, newOrderRiskProblem, tradeRiskRule, type RiskAtStop } from "./trade-risk";
 
 /**
@@ -856,11 +857,32 @@ export function tick(state: AccountState, ctx: EngineContext): Step {
   if (ctx.rules.stopOutPercent !== undefined) apply(stopOut(current, ctx));
 
   // Reaching the target is reported once; passing a phase stays an official review (KYC, trade review…).
-  if (!current.targetReachedAt && targetReport(current, ctx.rules).ready) {
+  const report = targetReport(current, ctx.rules);
+  if (!current.targetReachedAt && report.ready) {
     current = { ...current, targetReachedAt: ctx.now, sequence: current.sequence + 1 };
     events.push({ type: "target_reached" });
   }
+  // Stop on target (optional rule): the phase ends on its met objectives. Never
+  // closes a trade (the report is only ready with none open) or moves the balance.
+  apply(targetStop(current, ctx.rules, ctx.now, report));
   return { state: current, events };
+}
+
+/**
+ * Stop on target (optional rule, src/engine/target-stop.ts): when the account
+ * has `rules.stopOnTarget`, is active and its target report is ready (every
+ * objective met, no trade open), removes the waiting orders and sets the
+ * account to `passed`. Otherwise returns the state unchanged. Run by `tick`
+ * and by the venue right after a command (so the last close ends the phase at
+ * once, not on the next timer round).
+ */
+export function targetStop(state: AccountState, rules: RuleSet, now: number, report: TargetReport = targetReport(state, rules)): Step {
+  if (!report.ready || state.status !== "active" || !stopsOnTarget(rules)) return { state, events: [] };
+  // Reported first when a command (not the timer) completed the objectives.
+  const events: EngineEvent[] = state.targetReachedAt ? [] : [{ type: "target_reached" }];
+  events.push(...state.orders.map(order => ({ type: "order_cancelled" as const, orderId: order.id, reason: "target" as const, order })));
+  events.push({ type: "target_stop", removed: state.orders.length });
+  return { state: { ...state, targetReachedAt: state.targetReachedAt ?? now, orders: [], status: "passed", sequence: state.sequence + 1 }, events };
 }
 
 /**

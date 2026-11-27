@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-27 22:25 UTC — [autopilot] FYNX Trade: a passed phase can stop trading on its own (ready, off until you choose)
+
+- New switch, ready for when trading opens: if your account agreement says so, an evaluation phase stops trading the moment every objective is met (profit target, minimum days, best-day rule, no open trade). Waiting orders are removed and no new trades are taken until FYNX Funded reviews the account, so a trader cannot give the profit back while waiting. It never closes a trade and never decides the official result. Off for every account today; to switch it on, add `stop_on_target: true` to the account type's rules (steps in docs/ENGINE-READINESS.md).
+- The trader sees it: the Account tab lists the rule ("When objectives are met"), a note under "Progress on this account" explains what will happen, the journal and the "Profit target reached" email say trading has stopped.
+- Fixed: on an account the trading server had closed (loss limit reached, phase passed or disabled) the terminal still showed "Confirm" and only the server refused the order. The order review now explains why in plain words and sends nothing.
+- See it: https://www.fynxfunded.com/trade/access (shows once the trading engine is connected).
+
 ## 2026-11-27 18:30 UTC — [autopilot] Analytics: balance and equity by day, straight from FYNX Trade
 - Dashboard Analytics has a new chart for FYNX Trade accounts: the balance and equity each trading day ended with, the lowest equity of each day and the loss-limit line, plus today so far. Unlike the closed-trade chart, open trades count here.
 - Four headline figures above it: balance now (and change since the start), highest point, deepest drop from a high (in dollars and as a share of the account) and the day that came closest to a loss limit.

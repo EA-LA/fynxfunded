@@ -1,4 +1,4 @@
-import { addAlert, archiveHistory, setNotices, cancelOrder, removeAlert, closePosition, reversePosition, metrics, modifyOrder, modifyPosition, newAccount, placeOrder, targetReport, tick, type EngineContext, type OrderChange, type PositionChange, type Step } from "./core";
+import { addAlert, archiveHistory, setNotices, cancelOrder, removeAlert, closePosition, reversePosition, metrics, modifyOrder, modifyPosition, newAccount, placeOrder, targetReport, targetStop, tick, type EngineContext, type OrderChange, type PositionChange, type Step } from "./core";
 import type { AccountMetrics, AccountState, AlertRequest, ArchiveChunk, EngineEvent, HistoryPage, NoticeChange, InstrumentSpec, OrderRequest, Quote, QuoteBook, RuleSet, SwapRates, TargetReport } from "./types";
 import { newsStatus, type NewsState } from "./news";
 import { FOREX_HOURS, marketState, scheduleBetween, type MarketState, type Schedule, type TradingHours } from "./hours";
@@ -6,6 +6,7 @@ import { EngineError } from "./types";
 import { exposureLimits, OPEN_LOTS_MAX, OPEN_LOTS_MIN, OPEN_TRADES_MAX, OPEN_TRADES_MIN, validOpenLots, validOpenTrades, type ExposureLimits } from "./exposure";
 import { STOP_OUT_MAX_PERCENT, STOP_OUT_MIN_PERCENT, validStopOut } from "./stop-out";
 import { noHedging } from "./hedging";
+import { stopOnTargetField, stopsOnTarget } from "./target-stop";
 import { appendJournal, journalFor, refusalEntry, type JournalCommand } from "./journal";
 import { RISK_MAX_PERCENT, RISK_MIN_PERCENT, tradeRiskRule, validRiskPercent, type TradeRiskRule } from "./trade-risk";
 import { applySpread, normalSpreadRule, spreadRuleFor, spreadRuleProblem, type SpreadRule } from "./spread";
@@ -167,6 +168,8 @@ export interface PurchasedRules {
   max_risk_per_trade_percent?: number | string | null;
   /** false = a pair may not hold buy and sell trades at once (no hedging). Missing/true = allowed. */
   hedging_allowed?: boolean | string;
+  /** true = the phase ends (trading stops, waiting orders removed) as soon as every objective is met with no trade open. Missing/false = the target is only reported. Ignored on funded accounts. */
+  stop_on_target?: boolean | string;
 }
 
 const percentField = (v: unknown, name: string, optional = false): number | null => {
@@ -189,6 +192,8 @@ export function rulesFromPurchase(startingBalance: number, r: PurchasedRules, op
   const stopLossRequired = stopLossField(r.stop_loss_required);
   const maxRiskPercent = riskField(r.max_risk_per_trade_percent);
   const hedgingAllowed = hedgingField(r.hedging_allowed);
+  let stopOnTarget: boolean;
+  try { stopOnTarget = stopOnTargetField(r.stop_on_target); } catch (e) { throw new EngineError("bad_rules", (e as Error).message); }
   if (!Number.isFinite(startingBalance) || startingBalance <= 0) throw new EngineError("bad_rules", "Starting balance must be a positive number.");
   const days = Number(r.min_trading_days), reset = r.reset_hour_utc === undefined ? 22 : Number(r.reset_hour_utc);
   if (!Number.isInteger(days) || days < 0) throw new EngineError("bad_rules", "Minimum trading days must be a whole number.");
@@ -213,6 +218,8 @@ export function rulesFromPurchase(startingBalance: number, r: PurchasedRules, op
     ...(maxRiskPercent !== null ? { maxRiskPercent } : {}),
     // Only present when the agreement does not allow hedging.
     ...(hedgingAllowed ? {} : { hedgingAllowed: false }),
+    // Only present when the agreement ends an evaluation phase on its met objectives (funded accounts have no target).
+    ...(stopOnTarget && !opts.funded ? { stopOnTarget: true } : {}),
   };
 }
 
@@ -335,6 +342,12 @@ export interface Snapshot {
    * the HTTP contract.
    */
   hedging?: { allowed: false };
+  /**
+   * Present only when the account's agreement ends the phase as soon as every
+   * objective is met (see src/engine/target-stop.ts). Optional in the HTTP
+   * contract.
+   */
+  targetStop?: { on: true };
 }
 
 export class LocalVenue {
@@ -441,13 +454,16 @@ export class LocalVenue {
         if (entry) await this.store.save({ ...appendJournal(state, [entry]), sequence: state.sequence + 1 }, state.sequence).catch(() => undefined);
         throw e;
       }
+      // Stop on target: the command that closed the last trade can complete the objectives; end the phase now, not on the next round.
+      const stopped = targetStop(step.state, ctx.rules, ctx.now);
+      if (stopped.events.length) step = { state: stopped.state, events: [...step.events, ...stopped.events] };
       const events = [...ticked.events, ...step.events];
       const journaled = appendJournal(step.state, journalFor(events, state, step.state, ctx.now, this.digits));
       step = { ...step, state: journaled !== step.state && journaled.sequence === state.sequence ? { ...journaled, sequence: state.sequence + 1 } : journaled };
       if (step.state !== state) await this.store.save(step.state, state.sequence);
       if (events.length) this.listeners.forEach(l => l(accountId, events));
       const weekend = ctx.rules.weekendCloseMinutes, exposure = exposureLimits(ctx.rules), tradeRisk = tradeRiskRule(ctx.rules);
-      return { state: step.state, metrics: metrics(step.state, ctx), quotes: { ...this.quotes }, report: targetReport(step.state, ctx.rules), ...(validWeekendMinutes(weekend) ? { weekendClose: { minutesBefore: weekend } } : {}), ...(exposure ? { exposure } : {}), ...(validStopOut(ctx.rules.stopOutPercent) ? { stopOut: { level: ctx.rules.stopOutPercent } } : {}), ...(tradeRisk ? { tradeRisk } : {}), ...(noHedging(ctx.rules) ? { hedging: { allowed: false as const } } : {}) };
+      return { state: step.state, metrics: metrics(step.state, ctx), quotes: { ...this.quotes }, report: targetReport(step.state, ctx.rules), ...(validWeekendMinutes(weekend) ? { weekendClose: { minutesBefore: weekend } } : {}), ...(exposure ? { exposure } : {}), ...(validStopOut(ctx.rules.stopOutPercent) ? { stopOut: { level: ctx.rules.stopOutPercent } } : {}), ...(tradeRisk ? { tradeRisk } : {}), ...(noHedging(ctx.rules) ? { hedging: { allowed: false as const } } : {}), ...(stopsOnTarget(ctx.rules) ? { targetStop: { on: true as const } } : {}) };
     });
     this.queue = job.catch(() => undefined);
     return job;

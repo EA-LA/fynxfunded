@@ -88,6 +88,20 @@ export function accountStatusLabel(status: AccountStatus): string {
   }
 }
 
+/**
+ * Why the order ticket is locked for an account the trading server no longer
+ * trades on (same wording as the engine's `account_closed` refusal), or null
+ * while it is active.
+ */
+export function accountClosedSentence(status: AccountStatus | undefined): string | null {
+  switch (status) {
+    case "passed": return "This phase is passed: every objective was met, so new trades are closed until FYNX Funded's review.";
+    case "breached": return "This account broke a loss limit; trading is closed.";
+    case "disabled": return "Trading is disabled on this account.";
+    default: return null;
+  }
+}
+
 function room(equity: number, floor: number, allowance: number | null): LossRoom {
   const left = round2(Math.max(0, equity - floor));
   const usedPercent = allowance && allowance > 0 ? round2(clampPct(((allowance - left) / allowance) * 100)) : null;
