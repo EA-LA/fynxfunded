@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-27 14:23 UTC — [autopilot] Objectives: "Your pace from here", worked out from your real progress
+
+- **New on Objectives** (https://www.fynxfunded.com/dashboard/objectives): under the live objectives of a FYNX Trade evaluation account, a **"Your pace from here"** box: the profit still needed, the fewest trading days that still fit the rules (the minimum days and the 40% best-day rule), and how much that is per trading day, also as a share of your daily loss allowance.
+- Type how many trading days you want to spread it over and the daily amount updates; it never goes below what the rules allow and warns when a day would need as much as you may lose in a day. If a very big day means the best-day rule needs more total profit than the target, it says so and uses that higher figure.
+- It also shows your average per trading day so far and roughly how many more days that pace means (clearly "past results, not a promise"), and a link opens the risk planner on your account size and chosen days. When the profit is already in place it simply says how many trading days are left.
+- In the FYNX Trade terminal (https://www.fynxfunded.com/trade/access), "Progress on this account" has a new "Pace from here" line with the same figure.
+- All figures come from the trading engine's own report; nothing shows until the engine is connected. Ready the moment it is, nothing extra to switch on.
+
 ## 2026-11-27 10:30 UTC — [autopilot] Dashboard home: live figures for the account you are looking at
 
 - **New on the dashboard home** (https://www.fynxfunded.com/dashboard): under the main account card, a **"Live on FYNX Trade"** box for FYNX Trade accounts: balance, equity, open profit/loss, open and pending trades, closed result since the start, and how many dollars are left before the nearer loss limit. It turns amber when a limit is close and red when one is reached, and says when FYNX has paused new trading. One click opens that account in FYNX Trade.
