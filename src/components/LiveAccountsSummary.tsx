@@ -93,3 +93,40 @@ export function LiveAccountLine({ entry, startingBalance }: { entry?: LiveAccoun
     </p>
   </div>;
 }
+
+/**
+ * Dashboard home: the selected account's live line from FYNX Trade under the
+ * main account card. Honest "not connected" text until the engine is plugged
+ * in; nothing is estimated.
+ */
+export function HomeLiveAccount({ data, accountId, startingBalance }: { data: LiveAccounts; accountId: string; startingBalance: number }) {
+  const { status, entries } = data;
+  const entry = entries[accountId];
+  const terminal = `/trade/access?account=${encodeURIComponent(accountId)}`;
+  return <section className="premium-card" aria-labelledby="home-live-title" data-testid="home-live">
+    <div className="flex flex-wrap items-center gap-2">
+      <Radio size={16} className="text-muted-foreground" aria-hidden="true" />
+      <h3 id="home-live-title" className="text-sm font-semibold">Live on FYNX Trade</h3>
+      <span className={`ml-auto rounded-full px-2.5 py-1 text-xs font-medium ${status?.execution ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-secondary text-muted-foreground"}`} title={status?.message} data-testid="home-live-engine">{status ? engineLabel(status) : "Checking…"}</span>
+    </div>
+    {!status ? <p className="mt-3 text-sm text-muted-foreground" aria-busy="true">Checking the trading engine…</p>
+      : !status.connected ? <p className="mt-3 text-sm leading-6 text-muted-foreground" data-testid="home-live-off">
+        The trading engine is not connected yet, so this account has no live figures. Once it is, its balance, equity, open trades and the room left before the nearer loss limit show here, refreshed every {LIVE_LIST_POLL_MS / 1000} seconds. Nothing is estimated.
+      </p>
+      : <>
+        <LiveAccountLine entry={entry} startingBalance={startingBalance} />
+        {status.paused && <p role="status" data-testid="home-live-paused" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5"><span className="font-semibold">New trading is paused by FYNX:</span> {status.paused.reason} Open trades, stops and loss limits keep working.</p>}
+        {entry?.at && <p className="mt-2 text-xs text-muted-foreground" role="status">Updated {clock(entry.at)} · refreshed every {LIVE_LIST_POLL_MS / 1000} seconds. Official results are confirmed by review.</p>}
+      </>}
+    <Link to={terminal} className="mt-3 inline-block text-sm underline">Open FYNX Trade</Link>
+  </section>;
+}
+
+/** Short live label for an account switcher button ("Equity $10,240.00", "Close to a loss limit"); null without figures. */
+export function liveSwitcherLabel(entry: LiveAccountEntry | undefined, startingBalance: number): { text: string; tone: LiveListRow["tone"] } | null {
+  if (!entry?.snapshot) return null;
+  const r = liveListRow(entry.snapshot, startingBalance);
+  if (r.tone === "bad") return { text: r.status === "breached" ? "Loss limit reached" : r.statusLabel, tone: "bad" };
+  if (r.tone === "warn") return { text: "Close to a loss limit", tone: "warn" };
+  return { text: r.equity === null ? `Balance ${money(r.balance)}` : `Equity ${money(r.equity)}`, tone: r.tone };
+}

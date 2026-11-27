@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-27 10:30 UTC — [autopilot] Dashboard home: live figures for the account you are looking at
+
+- **New on the dashboard home** (https://www.fynxfunded.com/dashboard): under the main account card, a **"Live on FYNX Trade"** box for FYNX Trade accounts: balance, equity, open profit/loss, open and pending trades, closed result since the start, and how many dollars are left before the nearer loss limit. It turns amber when a limit is close and red when one is reached, and says when FYNX has paused new trading. One click opens that account in FYNX Trade.
+- With more than one account, each button in **"Your live accounts"** now shows a short live note: the account's equity, or "Close to a loss limit" / "Loss limit reached", so you can see which account needs attention before opening it.
+- Nothing is guessed: until the trading engine is connected the box says so plainly and shows no numbers; accounts on other platforms are not touched. Ready when the engine is connected, nothing extra to switch on.
+
 ## 2026-11-26 22:25 UTC — [autopilot] My Accounts: live balance and equity for every FYNX Trade account
 
 - **New on My Accounts** (https://www.fynxfunded.com/dashboard/accounts): a **"Live on FYNX Trade"** section with the totals across your FYNX Trade accounts: balance, equity, open profit/loss and open trades, plus a clear warning that names any account that has used 75% or more of a loss allowance or reached a limit.

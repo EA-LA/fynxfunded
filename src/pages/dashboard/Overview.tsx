@@ -2,12 +2,18 @@ import { Link } from "react-router-dom";
 import { Wallet, ArrowRight, Calendar, Shield, Eye, EyeOff, CheckCircle2, XCircle, AlertTriangle, MessageSquare, TrendingUp } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { dataService } from "@/services/database";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import type { Challenge, TradingAccount } from "@/services/types";
 import { displayDate, publicAccountReference } from "@/lib/publicReferences";
 import AccountPlanCard from "@/components/AccountPlanCard";
+import { fynxTradeAccounts } from "@/components/LiveObjectivesCard";
+import { HomeLiveAccount, liveSwitcherLabel } from "@/components/LiveAccountsSummary";
+import { useLiveAccounts, type LiveAccounts } from "@/hooks/use-live-accounts";
+import type { TradingGateway } from "@/engine/gateway";
 
-export default function DashboardOverview() {
+const switcherTone = { good: "text-emerald-600 dark:text-emerald-400", neutral: "text-muted-foreground", warn: "text-amber-600 dark:text-amber-400", bad: "text-red-500" } as const;
+
+export default function DashboardOverview({ gateway }: { gateway?: TradingGateway } = {}) {
   const { user } = useAuth();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [accounts, setAccounts] = useState<TradingAccount[]>([]);
@@ -27,6 +33,10 @@ export default function DashboardOverview() {
     };
     load();
   }, [user]);
+
+  // Live (funded / in evaluation) accounts on FYNX Trade, read from the engine for the home card and the switcher.
+  const liveOnTrade = useMemo(() => fynxTradeAccounts(liveAccounts(challenges), accounts), [challenges, accounts]);
+  const liveData = useLiveAccounts(liveOnTrade.map((x) => x.accountId), gateway);
 
   if (loading) {
     return (
@@ -67,6 +77,8 @@ export default function DashboardOverview() {
           <div role="tablist" aria-label="Live accounts" className="flex flex-wrap gap-2">
             {live.map((c) => {
               const on = c.challengeId === selected?.challengeId;
+              const tradeId = liveOnTrade.find((x) => x.challenge.challengeId === c.challengeId)?.accountId;
+              const liveLabel = tradeId && liveData.status?.connected ? liveSwitcherLabel(liveData.entries[tradeId], c.accountSize) : null;
               return (
                 <button
                   key={c.challengeId}
@@ -78,6 +90,7 @@ export default function DashboardOverview() {
                 >
                   <span className="block font-medium text-sm">{c.name}</span>
                   <span className="block text-muted-foreground">{c.status === "funded" ? "Funded" : `In evaluation · ${c.phase.replace("-", " ")}`} · {publicAccountReference(c)}</span>
+                  {liveLabel && <span className={`block font-medium ${switcherTone[liveLabel.tone]}`} data-testid="switcher-live">{liveLabel.text}</span>}
                 </button>
               );
             })}
@@ -96,7 +109,7 @@ export default function DashboardOverview() {
       )}
 
       {selected ? (
-        <ActiveDashboard key={selected.challengeId} challenge={selected} account={linkedAccount} />
+        <ActiveDashboard key={selected.challengeId} challenge={selected} account={linkedAccount} liveData={liveData} tradeAccountId={liveOnTrade.find((x) => x.challenge.challengeId === selected.challengeId)?.accountId ?? null} />
       ) : (
         <div className="premium-card text-center py-20">
           <Wallet size={48} className="mx-auto text-muted-foreground mb-4" />
@@ -217,7 +230,7 @@ function AccountTools({ challenge }: { challenge: Challenge }) {
   );
 }
 
-function ActiveDashboard({ challenge, account }: { challenge: Challenge; account: TradingAccount | null }) {
+function ActiveDashboard({ challenge, account, liveData, tradeAccountId }: { challenge: Challenge; account: TradingAccount | null; liveData: LiveAccounts; tradeAccountId: string | null }) {
   const [showCreds, setShowCreds] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const funded = challenge.status === "funded";
@@ -253,6 +266,8 @@ function ActiveDashboard({ challenge, account }: { challenge: Challenge; account
           </div>
         </div>
       </div>
+
+      {tradeAccountId && <HomeLiveAccount data={liveData} accountId={tradeAccountId} startingBalance={challenge.accountSize} />}
 
       <AccountTools challenge={challenge} />
 
