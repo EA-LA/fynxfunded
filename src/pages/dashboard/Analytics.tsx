@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useTradingData, computeAnalytics } from "@/hooks/use-trading-data";
 import { Activity, BarChart3, CalendarDays, Radio } from "lucide-react";
@@ -14,13 +14,34 @@ import LongShortCard from "@/components/analytics/LongShortCard";
 import RMultipleCard from "@/components/analytics/RMultipleCard";
 import GlossaryTip from "@/components/GlossaryTip";
 import { formatProfitFactor } from "@/lib/tradingData";
+import LiveEquityHistoryCard from "@/components/LiveEquityHistoryCard";
+import { useAuth } from "@/contexts/AuthContext";
+import { dataService } from "@/services/database";
+import type { Challenge, TradingAccount } from "@/services/types";
+import type { TradingGateway } from "@/engine/gateway";
 
 /** Glossary entries for the headline and trade-quality labels. */
 const LABEL_TERMS:Record<string,string>={"Win rate":"win-rate","Profit factor":"profit-factor","Expectancy":"expectancy","Closed-trade drawdown":"drawdown","Payoff ratio":"payoff-ratio","Below peak now":"drawdown"};
 
 const money=(v:number)=>`${v>=0?"+":"-"}$${Math.abs(v).toFixed(2)}`;
-export default function Analytics(){
+export default function Analytics({ gateway }: { gateway?: TradingGateway } = {}){
   const data=useTradingData(),[range,setRange]=useState<AnalyticsRange>("All");
+  const { user } = useAuth();
+  const userId = user?.userId;
+  // Only used to find accounts on FYNX Trade for the balance and equity chart.
+  const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [accounts, setAccounts] = useState<TradingAccount[]>([]);
+  useEffect(() => {
+    setChallenges([]); setAccounts([]);
+    if (!userId) return;
+    let active = true;
+    Promise.all([dataService.getChallenges(userId), dataService.getAccounts(userId)])
+      .then(([c, a]) => { if (active) { setChallenges(c); setAccounts(a); } })
+      .catch(() => { /* the live chart is extra; the recorded analytics still show */ });
+    return () => { active = false; };
+  }, [userId]);
+  // Trading-day keys are dates; noon UTC keeps them inside the calendar-day range.
+  const keepDay = useCallback((day: string) => filterByDateRange([day], range, d => `${d}T12:00:00Z`).length > 0, [range]);
   const [zone,setZoneState]=useState<TimeZoneMode>(readTimeZoneMode);
   const setZone=(m:TimeZoneMode)=>{setZoneState(m);saveTimeZoneMode(m)};
   const trades=useMemo(()=>filterByDateRange(data.trades,range,t=>t.closeTime),[data.trades,range]);
@@ -41,6 +62,7 @@ export default function Analytics(){
       <div className="premium-card"><h3 className="font-semibold">Data status</h3><div className="mt-5 space-y-4">{([[Radio,data.brokerConnected?"Broker connected":"Live feed unverified",data.brokerConnected?"Listening for verified trade events":"Stored records do not establish a live connection"],[CalendarDays,`${tradingDays} trading day${tradingDays===1?"":"s"}`,`${range} · days run 22:00–22:00 UTC · from closed trades`],[Activity,trades.length?"Recorded analytics":"No trade history in this range","This workspace stays ready before purchase"]] as Array<[ElementType,string,string]>).map(([Icon,t,d])=><div className="flex gap-3" key={t}><span className="rounded-lg bg-secondary p-2"><Icon size={16}/></span><div><p className="text-sm font-medium">{t}</p><p className="text-xs text-muted-foreground">{d}</p></div></div>)}</div></div>
     </div>
     <div className="grid gap-5 lg:grid-cols-2"><div className="premium-card"><h3 className="font-semibold">Session performance</h3><div className="mt-4 space-y-3">{Object.entries(analytics?.sessions||{London:0,"New York":0,Asia:0}).map(([x,v])=><div className="flex items-center justify-between rounded-lg bg-secondary/50 px-4 py-3" key={x}><span className="text-sm">{x}</span><b>{money(v)}</b></div>)}</div></div><div className="premium-card"><h3 className="font-semibold">Instrument performance</h3><div className="mt-4 space-y-3">{analytics?.instruments.length?analytics.instruments.slice(0,6).map(([x,v])=><div className="flex items-center justify-between rounded-lg bg-secondary/50 px-4 py-3" key={x}><span className="text-sm">{x} <small className="text-muted-foreground">· {v.count} trades</small></span><b>{money(v.pnl)}</b></div>):<p className="rounded-lg bg-secondary/50 p-5 text-sm text-muted-foreground">Pairs will be ranked here after trading begins.</p>}</div></div></div>
+    <LiveEquityHistoryCard challenges={challenges} accounts={accounts} gateway={gateway} keep={keepDay} periodLabel={analyticsRangeLabel(range)}/>
     <div className="grid gap-5 xl:grid-cols-2"><TradeTimingCard trades={trades} mode={zone} onModeChange={setZone}/><TradingDaysCard trades={trades}/></div>
     <InstrumentSessionCard trades={trades}/>
     <div className="grid gap-5 xl:grid-cols-2"><LongShortCard trades={trades} description="Buy and Sell trades compared across the closed trades in this period."/><RMultipleCard trades={trades}/></div>

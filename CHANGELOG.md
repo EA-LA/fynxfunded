@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-27 18:30 UTC — [autopilot] Analytics: balance and equity by day, straight from FYNX Trade
+- Dashboard Analytics has a new chart for FYNX Trade accounts: the balance and equity each trading day ended with, the lowest equity of each day and the loss-limit line, plus today so far. Unlike the closed-trade chart, open trades count here.
+- Four headline figures above it: balance now (and change since the start), highest point, deepest drop from a high (in dollars and as a share of the account) and the day that came closest to a loss limit.
+- Follows the page's 7D / 30D / All buttons, has a "Show the numbers" table, an account switcher and a link to the full daily statement in FYNX Trade.
+- Until the trading engine is connected it says so plainly and shows no figures.
+- See it at https://www.fynxfunded.com/dashboard/analytics (signed in).
+
 ## 2026-11-27 14:23 UTC — [autopilot] Objectives: "Your pace from here", worked out from your real progress
 
 - **New on Objectives** (https://www.fynxfunded.com/dashboard/objectives): under the live objectives of a FYNX Trade evaluation account, a **"Your pace from here"** box: the profit still needed, the fewest trading days that still fit the rules (the minimum days and the 40% best-day rule), and how much that is per trading day, also as a share of your daily loss allowance.
