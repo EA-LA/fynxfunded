@@ -50,7 +50,7 @@ export interface HostOptions {
   /** The owner's per-account switch. Until it returns true no order is opened or changed. */
   tradingEnabled: (accountId: string) => Promise<boolean>;
   /** What GET /v1/status reports. `markets` (open/closed per symbol), `instruments` (leverage, lot limits, commission, swap), `schedule` (open stretches and closures for the next 7 days) and `news` (restricted news windows for the next 7 days, when a calendar is connected) are added from the venue. */
-  status: () => { priceFeed: boolean; execution: boolean; message: string; notices?: boolean };
+  status: () => { priceFeed: boolean; execution: boolean; message: string; notices?: boolean; quoteStream?: boolean };
   /**
    * Opens the engine account the first time its owner loads it (GET
    * /v1/accounts/{id}), with the balance and rules from `rulesFor`. Default
@@ -195,6 +195,30 @@ async function snapshotOrOpen(opts: HostOptions, accountId: string): Promise<Sna
       if (again instanceof EngineError && again.code === "conflict") return opts.venue.snapshot(accountId);
       throw again;
     }
+  }
+}
+
+/**
+ * Sign-in and request limit for the live price stream (GET /v1/quotes/stream,
+ * src/engine/quote-stream.ts): the same bearer token check as every other
+ * request and one "read" from the user's request limit. Returns the user id,
+ * or the error response to send instead.
+ */
+export async function authorizeStream(req: Pick<HostRequest, "headers">, opts: Pick<HostOptions, "verifyToken" | "limiter">): Promise<{ userId: string } | HostResponse> {
+  try {
+    const token = /^Bearer\s+(\S+)$/i.exec(header(req.headers, "authorization") ?? "")?.[1];
+    const userId = token ? await opts.verifyToken(token) : null;
+    if (!userId) return fail("unauthorized", "Sign in again to see live prices.");
+    if (opts.limiter) {
+      const r = opts.limiter.take(userId, "read");
+      if (!r.ok) {
+        const wait = r.retryAfterSeconds ?? 1;
+        return { status: 429, headers: { "Retry-After": String(wait) }, body: { error: { code: "rate_limited", message: `Too many requests in a short time. Try again in ${wait} second${wait === 1 ? "" : "s"}.`, retryAfterSeconds: wait } } };
+      }
+    }
+    return { userId };
+  } catch {
+    return fail("unauthorized", "Sign in again to see live prices.");
   }
 }
 

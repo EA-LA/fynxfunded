@@ -56,7 +56,7 @@ import { toast } from 'sonner';
 import { spreadOf } from './contract-spec';
 import { FOREX_HOURS, marketState } from '@/engine/hours';
 import { closedSentence, localAt, pairMarket, untilLabel, useNow, type PairMarket } from './market-hours';
-import type { GatewayStatus } from '@/engine/gateway';
+import type { GatewayStatus, QuoteStreamState } from '@/engine/gateway';
 import { accountClosedSentence, metricsGaps } from './live-account';
 import { tradeAccessError } from './account-limits';
 
@@ -114,7 +114,7 @@ export default function TradeAccess({ gateway }: { gateway?: TradingGateway } = 
     return () => { window.removeEventListener('online', reload); window.clearInterval(timer); };
   }, [reload]);
   const visible = loadedFor === uid ? account : null;
-  const engine = useEngine(visible?.accountId ?? null, gateway);
+  const engine = useEngine(visible?.accountId ?? null, gateway, { streamQuotes: true });
   // Price alerts that fire while the terminal is open pop up once; ones that fired earlier are only listed in the Alerts tab.
   const seenAlerts = useRef<{ account: string; ids: Set<string> } | null>(null);
   useEffect(() => {
@@ -198,7 +198,7 @@ export default function TradeAccess({ gateway }: { gateway?: TradingGateway } = 
     {/* Workspace */}
     <main className="grid flex-1 gap-px bg-border lg:grid-cols-[300px_minmax(0,1fr)_330px] xl:grid-cols-[320px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(520px,1fr)_auto]">
       <section className={`${show('quotes')} min-h-0 flex-col bg-card lg:row-span-2`} aria-label="Market watch">
-        <MarketWatch selected={pair} status={engine.status} quotes={engine.snapshot?.quotes} now={now.getTime()} onSelect={p => { setSymbol(p.symbol); setView('chart'); }} />
+        <MarketWatch selected={pair} status={engine.status} quotes={engine.snapshot?.quotes} stream={engine.quoteStream} now={now.getTime()} onSelect={p => { setSymbol(p.symbol); setView('chart'); }} />
       </section>
 
       <section className={`${show('chart')} min-w-0 flex-col bg-card`} aria-label="Chart">
@@ -277,7 +277,15 @@ function AccountStrip({ account, loading, snapshot }: { account: Account | null;
   </div>;
 }
 
-function MarketWatch({ selected, onSelect, status, quotes, now }: { selected: ForexPair; onSelect: (p: ForexPair) => void; status: GatewayStatus | null; quotes?: QuoteBook | null; now: number }) {
+/** Whether prices tick live from the server's stream or refresh with the account every few seconds. */
+function StreamBadge({ state }: { state: QuoteStreamState }) {
+  const live = state === 'live';
+  const text = live ? 'Live' : state === 'connecting' || state === 'retrying' ? 'Connecting…' : 'Every 2 s';
+  const title = live ? 'Prices arrive from the trading server as they change.' : state === 'off' ? 'Prices refresh with your account every 2 seconds.' : 'Reconnecting to the live price stream; prices refresh every 2 seconds meanwhile.';
+  return <span data-testid="quote-stream" data-state={state} title={title} className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 ${live ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-secondary'}`}><span className={`h-1.5 w-1.5 rounded-full ${live ? 'animate-pulse bg-emerald-500' : 'bg-muted-foreground'}`} aria-hidden="true" />{text}<span className="sr-only">{live ? ' prices' : ' price refresh'}</span></span>;
+}
+
+function MarketWatch({ selected, onSelect, status, quotes, stream = 'off', now }: { selected: ForexPair; onSelect: (p: ForexPair) => void; status: GatewayStatus | null; quotes?: QuoteBook | null; stream?: QuoteStreamState; now: number }) {
   const [query, setQuery] = useState(''), [group, setGroup] = useState<(typeof GROUPS)[number]>('All');
   const [specFor, setSpecFor] = useState<ForexPair | null>(null);
   const [favorites, setFavorites] = useState<string[]>(loadFavorites);
@@ -292,7 +300,7 @@ function MarketWatch({ selected, onSelect, status, quotes, now }: { selected: Fo
   const priced = !!quotes && Object.keys(quotes).length > 0;
   return <>
     <div className="border-b px-3 pb-2 pt-3">
-      <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Market Watch</h2><span className="text-[11px] text-muted-foreground">{FOREX_PAIRS.length} forex pairs</span></div>
+      <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Market Watch</h2><span className="flex items-center gap-2 text-[11px] text-muted-foreground">{priced && <StreamBadge state={stream} />}{FOREX_PAIRS.length} forex pairs</span></div>
       <label className="mt-2 flex items-center gap-2 rounded-md border bg-background px-2"><Search size={14} className="text-muted-foreground" aria-hidden="true" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search EUR, yen, GBP/JPY…" aria-label="Search forex pairs" className="w-full bg-transparent py-1.5 text-sm outline-none" />{query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}</label>
       <div className="mt-2 flex gap-1 overflow-x-auto" role="group" aria-label="Pair groups">
         {GROUPS.map(g => <button key={g} type="button" aria-pressed={group === g} onClick={() => setGroup(g)} className={`shrink-0 rounded px-2 py-1 text-xs ${group === g ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-secondary'}`}>{g === 'Favorites' ? `★ ${favorites.length}` : g}</button>)}

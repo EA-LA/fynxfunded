@@ -1,5 +1,7 @@
 import { buildSpecs, LocalVenue, type AccountStore, type PairLike, type QuoteFeed, type SpecOptions, type VenueSettings } from "./venue";
-import { handleEngineRequest, type HostRequest, type HostResponse } from "./host";
+import { authorizeStream, handleEngineRequest, type HostRequest, type HostResponse } from "./host";
+import { parseStreamSymbols, QuoteStreamHub, type QuoteStreamHealth, type QuoteStreamOptions, type StreamSink } from "./quote-stream";
+import { EngineError } from "./types";
 import { EngineRunner, executionMessage, type RunnerHealth, type RunnerOptions } from "./runner";
 import type { EngineEvent, RuleSet } from "./types";
 import type { EngineLedger, LedgerHealth } from "./ledger";
@@ -78,6 +80,12 @@ export interface EngineServerOptions {
   news?: NewsCalendar;
   /** Timer step tuning and error reporting (intervalMs, idleEveryMs, onError…). */
   runner?: Omit<RunnerOptions, "venue" | "accounts" | "ready" | "clock">;
+  /**
+   * Live price stream for signed-in terminals (GET /v1/quotes/stream,
+   * src/engine/quote-stream.ts). On by default; `false` turns it off and the
+   * terminal keeps refreshing prices with the account every 2 s.
+   */
+  quoteStream?: QuoteStreamOptions | false;
   clock?: () => number;
   ids?: (prefix: string) => string;
 }
@@ -97,6 +105,8 @@ export interface EngineServerStatus {
   pause?: PauseHealth;
   /** The news calendar (absent when none is connected). */
   news?: NewsHealth;
+  /** Open live price streams (absent when the stream is off). */
+  quoteStream?: QuoteStreamHealth;
 }
 
 export interface EngineServer {
@@ -106,6 +116,13 @@ export interface EngineServer {
   handle(request: HostRequest): Promise<HostResponse>;
   /** Feed and timer-step health; the first three fields are what GET /v1/status returns. */
   status(): EngineServerStatus;
+  /**
+   * Opens a live price stream (GET /v1/quotes/stream) after the same sign-in
+   * check as every request. Returns the error response to send instead when
+   * the sign-in fails, the stream is off or a limit is reached. Used by
+   * createHttpHandler; `close` must be called when the connection ends.
+   */
+  openQuoteStream(request: Pick<HostRequest, "headers" | "query">, sink: StreamSink): Promise<{ ok: true; close: () => void } | HostResponse>;
   /** Connects the price feed and starts the timer step. */
   start(): void;
   /** Disconnects the price feed and stops the timer step (waits for a running round). */
@@ -127,12 +144,13 @@ export function createEngineServer(o: EngineServerOptions): EngineServer {
   if (o.notifier) venue.onEvents(o.notifier.listener);
   const limiter = o.rateLimits === false ? null : new RequestLimiter(o.rateLimits ?? DEFAULT_RATE_LIMITS, clock);
   let disconnect: (() => void) | null = null, offQuote: (() => void) | null = null;
+  const hub = o.quoteStream === false ? null : new QuoteStreamHub(venue, o.quoteStream ?? {}, clock);
 
   const status = (): EngineServerStatus => {
     const priceFeed = priceFeedLive();
     const health = runner.health();
     const base = { priceFeed, execution: priceFeed && health.healthy, message: executionMessage(priceFeed, health), runner: health };
-    return { ...base, ...(o.ledger ? { ledger: o.ledger.health() } : {}), ...(o.notifier ? { notifier: o.notifier.health() } : {}), ...(limiter ? { limits: limiter.health() } : {}), ...(o.pause ? { pause: o.pause.health() } : {}), ...(o.news ? { news: o.news.health() } : {}) };
+    return { ...base, ...(o.ledger ? { ledger: o.ledger.health() } : {}), ...(o.notifier ? { notifier: o.notifier.health() } : {}), ...(limiter ? { limits: limiter.health() } : {}), ...(o.pause ? { pause: o.pause.health() } : {}), ...(o.news ? { news: o.news.health() } : {}), ...(hub ? { quoteStream: hub.health() } : {}) };
   };
 
   return {
@@ -142,12 +160,24 @@ export function createEngineServer(o: EngineServerOptions): EngineServer {
         venue, verifyToken: o.verifyToken, canAccess: o.canAccess, tradingEnabled: o.tradingEnabled, openOnFirstVisit: o.openOnFirstVisit,
         ...(limiter ? { limiter } : {}),
         ...(o.pause ? { pause: () => o.pause!.current() } : {}),
-        status: () => { const s = status(); return { priceFeed: s.priceFeed, execution: s.execution, message: s.message, ...(o.notifier ? { notices: true } : {}) }; },
+        status: () => { const s = status(); return { priceFeed: s.priceFeed, execution: s.execution, message: s.message, ...(o.notifier ? { notices: true } : {}), ...(hub ? { quoteStream: true } : {}) }; },
       });
       // An account that just placed or changed something (or set a price alert) is checked every round from now on.
       const m = ACCOUNT_ACTION.exec(request.path.split("?")[0]);
       if (m && response.status === 200) runner.watch(decodeURIComponent(m[1]));
       return response;
+    },
+    async openQuoteStream(request, sink) {
+      const fail = (status: number, code: string, message: string): HostResponse => ({ status, body: { error: { code, message } } });
+      if (!hub) return fail(404, "not_found", "Live prices are not streamed by this server.");
+      const who = await authorizeStream(request, { verifyToken: o.verifyToken, ...(limiter ? { limiter } : {}) });
+      if (!("userId" in who)) return who;
+      let symbols: string[] | null;
+      try { symbols = parseStreamSymbols(request.query?.symbols, Object.keys(venue.markets())); }
+      catch (e) { return fail(400, "bad_request", e instanceof EngineError ? e.message : "Bad symbols."); }
+      const opened = hub.open(who.userId, symbols, sink);
+      if ("code" in opened) return fail(429, opened.code, opened.message);
+      return opened;
     },
     start() {
       if (disconnect) return;
@@ -159,6 +189,7 @@ export function createEngineServer(o: EngineServerOptions): EngineServer {
     },
     async stop() {
       disconnect?.(); offQuote?.();
+      hub?.stop();
       o.pause?.stop();
       o.news?.stop();
       disconnect = offQuote = null;

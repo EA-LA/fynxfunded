@@ -27,6 +27,7 @@ import { parseSignInGuard, type SignInGuardConfig } from "./sign-in-guard";
  * | FYNX_ENGINE_RATE_LIMITS | trade=20/2,reduce=100/20,read=120/10 or off | no (these defaults) |
  * | FYNX_ENGINE_CLIENT_ADDRESS | x-forwarded-for (Cloud Run / load balancer), x-forwarded-for:2, socket | no (failed sign-in protection off until set) |
  * | FYNX_ENGINE_SIGNIN_LIMIT | 30/300/900 or off | no (this default: 30 failed sign-ins in 300 s → refused 900 s) |
+ * | FYNX_ENGINE_QUOTE_STREAM | on or off | no (default on: live prices for signed-in terminals, see quote-stream.ts) |
  */
 
 export interface EngineConfig {
@@ -36,6 +37,8 @@ export interface EngineConfig {
   rateLimits: RateLimits | false;
   /** Failed sign-in protection per visitor address, or null when off. */
   signInGuard: SignInGuardConfig | null;
+  /** Live price stream for signed-in terminals (GET /v1/quotes/stream); false when switched off. */
+  quoteStream: boolean;
 }
 
 export const ENGINE_ENV = {
@@ -51,6 +54,7 @@ export const ENGINE_ENV = {
   rateLimits: "FYNX_ENGINE_RATE_LIMITS",
   clientAddress: "FYNX_ENGINE_CLIENT_ADDRESS",
   signInLimit: "FYNX_ENGINE_SIGNIN_LIMIT",
+  quoteStream: "FYNX_ENGINE_QUOTE_STREAM",
 } as const;
 
 type Env = Record<string, string | undefined>;
@@ -154,6 +158,8 @@ export function readEngineConfig(env: Env, pairs: PairLike[]): EngineConfig {
   for (const p of rate.problems) problems.push(`${ENGINE_ENV.rateLimits}: ${p}`);
   const signIn = parseSignInGuard(env[ENGINE_ENV.clientAddress], env[ENGINE_ENV.signInLimit]);
   problems.push(...signIn.problems);
+  const rawStream = (env[ENGINE_ENV.quoteStream] ?? "").trim().toLowerCase();
+  if (rawStream && rawStream !== "on" && rawStream !== "off") problems.push(`${ENGINE_ENV.quoteStream} must be on or off.`);
 
   const settings: VenueSettings & SpecOptions = {
     leverage, commissionPerLotPerSide, maxLots, maxQuoteAgeMs,
@@ -166,5 +172,5 @@ export function readEngineConfig(env: Env, pairs: PairLike[]): EngineConfig {
     try { buildSpecs(pairs, settings); } catch (e) { problems.push((e as Error).message); }
   }
   if (problems.length) throw new EngineError("bad_settings", `The trading engine is not configured yet:\n- ${problems.join("\n- ")}`);
-  return { settings, http: { allowedOrigins, ...(basePath ? { basePath } : {}) }, rateLimits: rate.limits, signInGuard: signIn.guard };
+  return { settings, http: { allowedOrigins, ...(basePath ? { basePath } : {}) }, rateLimits: rate.limits, signInGuard: signIn.guard, quoteStream: rawStream !== "off" };
 }

@@ -1,6 +1,7 @@
 import type { EngineServer } from "./server";
 import { EngineError } from "./types";
 import { clientAddress, type ClientAddressMode, type SignInGuard } from "./sign-in-guard";
+import { QUOTE_STREAM_PATH } from "./quote-stream";
 
 /**
  * Puts the engine on a real HTTP server: node:http, Express, Cloud Run or a
@@ -28,6 +29,12 @@ import { clientAddress, type ClientAddressMode, type SignInGuard } from "./sign-
  *    too many 401 answers to one visitor address refuse that address for a
  *    while (429 `too_many_failed_sign_ins`) before the body is read or the
  *    token is checked. Health checks and browser preflights are never refused.
+ *  - The live price stream (GET /v1/quotes/stream, quote-stream.ts) as
+ *    Server-Sent Events when the engine offers it and the response can be
+ *    written in parts (`res.write`); the stream ends when the visitor leaves
+ *    (`req.on("close")`). Firebase onRequest buffers responses, so use Cloud
+ *    Run or any Node server for streaming; elsewhere the terminal simply keeps
+ *    refreshing prices every 2 s.
  */
 
 /** The parts of Node's IncomingMessage the adapter reads (Express/Firebase requests fit too). */
@@ -41,6 +48,8 @@ export interface NodeLikeRequest {
   rawBody?: Uint8Array;
   /** The TCP connection (node:http, Express, Firebase); read only for the sign-in guard's "socket" mode. */
   socket?: { remoteAddress?: string | null } | null;
+  /** node:http / Express: "close" fires when the visitor disconnects (ends a price stream). */
+  on?(event: "close", listener: () => void): unknown;
   [Symbol.asyncIterator]?(): AsyncIterator<Uint8Array | string>;
 }
 
@@ -49,6 +58,10 @@ export interface NodeLikeResponse {
   statusCode: number;
   setHeader(name: string, value: string): unknown;
   end(body?: string): unknown;
+  /** Writes part of the response (node:http, Express); needed only for the live price stream. */
+  write?(chunk: string): unknown;
+  /** Sends the headers at once (node:http); used when a price stream opens. */
+  flushHeaders?(): unknown;
 }
 
 export interface RequestLog {
@@ -137,7 +150,7 @@ async function readBody(req: NodeLikeRequest, limit: number): Promise<unknown> {
 }
 
 /** Builds a (req, res) handler for node:http, Express, Cloud Run or Firebase onRequest. */
-export function createHttpHandler(engine: Pick<EngineServer, "handle" | "status">, options: HttpAdapterOptions) {
+export function createHttpHandler(engine: Pick<EngineServer, "handle" | "status"> & Partial<Pick<EngineServer, "openQuoteStream">>, options: HttpAdapterOptions) {
   const origins = new Set(checkAllowedOrigins(options.allowedOrigins));
   const basePath = checkBasePath(options.basePath);
   const limit = options.maxBodyBytes ?? 16 * 1024;
@@ -211,9 +224,38 @@ export function createHttpHandler(engine: Pick<EngineServer, "handle" | "status"
         }
       }
 
-      const body = method === "POST" || method === "PATCH" ? await readBody(req, limit) : undefined;
       const headers: Record<string, string | undefined> = {};
       for (const key of Object.keys(req.headers)) headers[key.toLowerCase()] = headerValue(req.headers, key.toLowerCase());
+
+      if (path === QUOTE_STREAM_PATH) {
+        if (method !== "GET") return error(405, "method_not_allowed", "Use GET.");
+        if (!engine.openQuoteStream || typeof res.write !== "function") return error(404, "not_found", "Live prices are not streamed by this server.");
+        // Frames the hub writes while the stream opens wait until the headers are set.
+        let ready = false;
+        const waiting: string[] = [];
+        const sink = { write: (frame: string) => { if (ready) res.write!(frame); else waiting.push(frame); }, end: () => { res.end(); } };
+        const symbols = new URLSearchParams(query).get("symbols") ?? undefined;
+        const opened = await engine.openQuoteStream({ headers, query: { symbols } }, sink);
+        if ("status" in opened) {
+          const err = (opened.body as { error?: { code?: unknown } } | null)?.error;
+          if (err && typeof err.code === "string") code = err.code;
+          if (guard && visitor && opened.status === 401 && guard.guard.fail(visitor)) guard.onBlock?.(visitor);
+          return send(opened.status, opened.body, opened.headers);
+        }
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store, no-transform");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders?.();
+        ready = true;
+        for (const frame of waiting.splice(0)) res.write(frame);
+        req.on?.("close", opened.close);
+        options.log?.({ method, path: rawPath, status: 200, ms: clock() - started });
+        return;
+      }
+
+      const body = method === "POST" || method === "PATCH" ? await readBody(req, limit) : undefined;
       const response = await engine.handle({ method, path: query ? `${path}?${query}` : path, headers, body });
       const err = (response.body as { error?: { code?: unknown } } | null)?.error;
       if (err && typeof err.code === "string") code = err.code;

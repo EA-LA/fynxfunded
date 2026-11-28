@@ -207,6 +207,7 @@ export async function startEngineHost(d: HostDeps): Promise<RunningHost> {
   }) : null;
   const engine = createEngineServer({
     pairs: d.pairs, settings: config.settings, feed, store, rateLimits: config.rateLimits, pause, news,
+    ...(config.quoteStream ? {} : { quoteStream: false as const }),
     ...directory.engineOptions(),
     verifyToken: async token => {
       try { return (await d.verifyIdToken(token)).uid || null; } catch { return null; }
@@ -248,6 +249,7 @@ export async function startEngineHost(d: HostDeps): Promise<RunningHost> {
     tradeCatchUp: catchUpDays ? `last ${catchUpDays} day(s)` : "off",
     allowedOrigins: config.http.allowedOrigins,
     requestLimits: config.rateLimits ? "on" : "off",
+    livePrices: config.quoteStream ? "streamed to signed-in terminals (GET /v1/quotes/stream)" : "off (terminals refresh every 2 s)",
     newTrading: pause.current() ? `paused (${pause.current()!.reason})` : "not paused (switch: engineControl/trading document or FYNX_ENGINE_PAUSE)",
     newsImport: newsImport && importConfig ? `from ${newsImport.source}, next ${importConfig.days} day(s), every ${Math.round(importConfig.everyMs / 60_000)} min` : importConfig ? "off (this Node.js has no fetch)" : "off (FYNX_NEWS_URL not set; engineControl/news is filled by hand)",
     newsWindows: news.current().enforce ? `enforced (${news.current().windows.length} coming)` : `information only (${news.current().windows.length} coming; calendar: engineControl/news document)`,

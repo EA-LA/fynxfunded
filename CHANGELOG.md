@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-28 02:45 UTC — [autopilot] FYNX Trade: prices that tick live (ready for when the price feed is connected)
+
+- New, ready for the trading engine: the FYNX Trade terminal can now receive every new price the moment the price provider sends it, a few times per second, instead of only when the account refreshes every 2 seconds. Market Watch, the price bar above the chart, the BUY/SELL buttons and the order ticket all use the newest price, which is the same price orders fill at.
+- A small badge in Market Watch says "Live" while prices stream and "Every 2 s" when they don't, so the trader always knows how fresh the prices are.
+- Built to be safe and light: only signed-in traders get it, at most 3 open windows per trader, it pauses while the tab is in the background, reconnects by itself if the connection drops and never shows a broken price. Only the terminal uses it; dashboard pages keep their slower refresh. It only reads prices and never places a trade.
+- Nothing to switch on: it starts with the trading engine (to turn it off: `FYNX_ENGINE_QUOTE_STREAM=off`; steps in docs/ENGINE-READINESS.md).
+- See it once the engine is connected: https://www.fynxfunded.com/trade/access
+
 ## 2026-11-27 22:25 UTC — [autopilot] FYNX Trade: a passed phase can stop trading on its own (ready, off until you choose)
 
 - New switch, ready for when trading opens: if your account agreement says so, an evaluation phase stops trading the moment every objective is met (profit target, minimum days, best-day rule, no open trade). Waiting orders are removed and no new trades are taken until FYNX Funded reviews the account, so a trader cannot give the profit back while waiting. It never closes a trade and never decides the official result. Off for every account today; to switch it on, add `stop_on_target: true` to the account type's rules (steps in docs/ENGINE-READINESS.md).

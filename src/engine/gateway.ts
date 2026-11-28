@@ -6,6 +6,8 @@ import type { MarketState, Schedule } from "./hours";
 import type { TradingConditions } from "./venue";
 import { pausedMessage } from "./trading-pause";
 import type { NewsState, NewsWindow } from "./news";
+import type { Quote } from "./types";
+import { parseStreamQuotes, QUOTE_STREAM_PATH, SseParser } from "./quote-stream";
 
 /**
  * What the FYNX Trade terminal talks to. Three implementations:
@@ -60,6 +62,23 @@ export interface GatewayStatus {
    * affected pair are refused inside its window. Missing: no calendar connected.
    */
   news?: NewsState;
+  /**
+   * true when the server streams live prices (GET /v1/quotes/stream,
+   * src/engine/quote-stream.ts). Missing: the terminal refreshes prices with
+   * the account every 2 s, as before.
+   */
+  quoteStream?: boolean;
+}
+
+/** State of a live price stream, for the terminal's "Live prices" label. */
+export type QuoteStreamState = "connecting" | "live" | "retrying" | "off";
+
+export interface QuoteStreamHandlers {
+  /** New prices (only valid ones, in small batches). */
+  onQuotes: (quotes: Quote[]) => void;
+  onState?: (state: QuoteStreamState, message?: string) => void;
+  /** Only these pairs (default: all). */
+  symbols?: string[];
 }
 
 export interface PausedStatus {
@@ -213,6 +232,11 @@ export interface TradingGateway {
   removeAlert(accountId: string, alertId: string): Promise<Snapshot>;
   /** Changes which notices the trader receives (only the given kinds). Never trades. */
   setNotices(accountId: string, change: NoticeChange): Promise<Snapshot>;
+  /**
+   * Live prices as they arrive (optional: only gateways whose server streams
+   * them). Returns a function that stops the stream. Never trades.
+   */
+  streamQuotes?(handlers: QuoteStreamHandlers): () => void;
 }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -274,8 +298,81 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export class HttpGateway implements TradingGateway {
   readonly mode = "remote" as const;
   private base: string;
+  /** Waits before reconnecting a price stream (ms by attempt: 1 s, 2 s, 5 s, 10 s, then 30 s). */
+  streamRetryMs: number[] = [1000, 2000, 5000, 10_000, 30_000];
   constructor(baseUrl: string, private token: () => Promise<string | null>, private fetcher: FetchLike = (i, init) => fetch(i, init)) {
     this.base = baseUrl.replace(/\/+$/, "");
+  }
+
+  /**
+   * Opens GET /v1/quotes/stream with the sign-in token in the header (so no
+   * token ever appears in an address) and reads the Server-Sent Events.
+   * Reconnects by itself with a fresh token when the server ends the stream
+   * ("renew"), the connection drops or the server is busy; stops for good on
+   * 403/404 (stream not offered) and after repeated sign-in failures.
+   */
+  streamQuotes(h: QuoteStreamHandlers): () => void {
+    let stopped = false, attempt = 0, failedSignIns = 0;
+    let controller: AbortController | null = null, timer: ReturnType<typeof setTimeout> | null = null;
+    const state = (s: Parameters<NonNullable<QuoteStreamHandlers["onState"]>>[0], m?: string) => { if (!stopped) h.onState?.(s, m); };
+    const retry = (message: string) => {
+      if (stopped) return;
+      const wait = this.streamRetryMs[Math.min(attempt, this.streamRetryMs.length - 1)];
+      attempt++;
+      state("retrying", message);
+      timer = setTimeout(() => { timer = null; void connect(); }, wait);
+    };
+    const connect = async () => {
+      if (stopped) return;
+      state("connecting");
+      controller = new AbortController();
+      const headers: Record<string, string> = { Accept: "text/event-stream" };
+      const token = await this.token().catch(() => null);
+      if (stopped) return;
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const q = h.symbols?.length ? `?symbols=${encodeURIComponent(h.symbols.join(","))}` : "";
+      let response: Response;
+      try { response = await this.fetcher(`${this.base}${QUOTE_STREAM_PATH}${q}`, { method: "GET", headers, signal: controller.signal }); }
+      catch { return retry("Live prices lost the connection; reconnecting."); }
+      if (stopped) return;
+      if (response.status === 403 || response.status === 404 || response.status === 405) { state("off", "Live prices are not streamed by this server; prices refresh every few seconds."); return; }
+      if (response.status === 401) {
+        failedSignIns++;
+        if (failedSignIns >= 3) { state("off", "Sign in again to see live prices."); return; }
+        return retry("Signing in again for live prices.");
+      }
+      if (!response.ok || !response.body) return retry("The trading server is busy; prices refresh every few seconds for now.");
+      failedSignIns = 0;
+      const openedAt = Date.now();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const parser = new SseParser();
+      let renew = false;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || stopped) break;
+          for (const msg of parser.push(decoder.decode(value, { stream: true }))) {
+            if (msg.event === "quotes") {
+              attempt = 0;
+              state("live");
+              const quotes = parseStreamQuotes(msg.data);
+              if (quotes.length && !stopped) h.onQuotes(quotes);
+            } else if (msg.event === "end") renew = true;
+          }
+        }
+      } catch { /* dropped or stopped: handled below */ }
+      if (stopped) return;
+      // A normal renewal reconnects at once; a server ending streams right away is retried slowly.
+      if (renew && Date.now() - openedAt >= 10_000) { attempt = 0; return void connect(); }
+      retry("Live prices lost the connection; reconnecting.");
+    };
+    void connect();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      controller?.abort();
+    };
   }
 
   private async call<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
@@ -304,7 +401,7 @@ export class HttpGateway implements TradingGateway {
       const paused = parsePaused((s as { paused?: unknown } | null)?.paused);
       const news = parseNews((s as { news?: unknown } | null)?.news);
       const markets = parseMarkets(s?.markets), instruments = parseInstruments(s?.instruments), schedule = parseSchedule(s?.schedule);
-      return { connected: true, priceFeed: !!s?.priceFeed, execution: !!s?.execution, message: (typeof s?.message === "string" && s.message) || "Connected.", ...(markets ? { markets } : {}), ...(instruments ? { instruments } : {}), ...(schedule ? { schedule } : {}), ...(s?.notices === true ? { notices: true } : {}), ...(paused ? { paused } : {}), ...(news ? { news } : {}) };
+      return { connected: true, priceFeed: !!s?.priceFeed, execution: !!s?.execution, message: (typeof s?.message === "string" && s.message) || "Connected.", ...(markets ? { markets } : {}), ...(instruments ? { instruments } : {}), ...(schedule ? { schedule } : {}), ...(s?.notices === true ? { notices: true } : {}), ...(paused ? { paused } : {}), ...(news ? { news } : {}), ...((s as { quoteStream?: unknown } | null)?.quoteStream === true ? { quoteStream: true } : {}) };
     } catch (e) {
       return { connected: false, priceFeed: false, execution: false, message: e instanceof Error ? e.message : "Not connected." };
     }
@@ -333,7 +430,7 @@ export class LocalGatewayAdapter implements TradingGateway {
     const p = this.options.pause?.();
     if (p) throw new EngineError("trading_paused", pausedMessage(p));
   }
-  async status(): Promise<GatewayStatus> { const live = Object.keys(this.venue.quotes).length > 0; const p = this.options.pause?.(); const news = this.venue.newsStatus(); return { ...(p ? { paused: { reason: p.reason, since: p.since, until: p.until, ...(p.holdPending ? { holdPending: true } : {}) } } : {}), connected: true, priceFeed: live, execution: live, message: live ? "Local engine running." : "Local engine waiting for prices.", markets: this.venue.markets(), instruments: this.venue.conditions(), schedule: this.venue.schedule(), ...(this.options.notices ? { notices: true } : {}), ...(news ? { news } : {}) }; }
+  async status(): Promise<GatewayStatus> { const live = Object.keys(this.venue.quotes).length > 0; const p = this.options.pause?.(); const news = this.venue.newsStatus(); return { ...(p ? { paused: { reason: p.reason, since: p.since, until: p.until, ...(p.holdPending ? { holdPending: true } : {}) } } : {}), connected: true, priceFeed: live, execution: live, message: live ? "Local engine running." : "Local engine waiting for prices.", markets: this.venue.markets(), instruments: this.venue.conditions(), schedule: this.venue.schedule(), ...(this.options.notices ? { notices: true } : {}), ...(news ? { news } : {}), quoteStream: true }; }
   snapshot(id: string) { return this.venue.snapshot(id); }
   async placeOrder(id: string, order: OrderRequest) { this.refuseWhilePaused(); return this.venue.place(id, order); }
   closePosition(id: string, positionId: string, lots?: number) { return this.venue.close(id, positionId, lots); }
@@ -345,6 +442,20 @@ export class LocalGatewayAdapter implements TradingGateway {
   addAlert(id: string, alert: AlertRequest) { return this.venue.addAlert(id, alert); }
   removeAlert(id: string, alertId: string) { return this.venue.removeAlert(id, alertId); }
   setNotices(id: string, change: NoticeChange) { return this.venue.setNotices(id, change); }
+  /** In-process prices for tests and server hosts: every new price, batched every `batchMs` (default 250). */
+  streamQuotes(h: QuoteStreamHandlers, batchMs = 250): () => void {
+    const only = h.symbols?.length ? new Set(h.symbols) : null;
+    const changed = new Map<string, Quote>();
+    const off = this.venue.onQuote(q => { if (!only || only.has(q.symbol)) changed.set(q.symbol, q); });
+    const t = setInterval(() => {
+      if (!changed.size) return;
+      const quotes = [...changed.values()];
+      changed.clear();
+      h.onQuotes(quotes);
+    }, batchMs);
+    h.onState?.("live");
+    return () => { off(); clearInterval(t); };
+  }
 }
 
 /**
