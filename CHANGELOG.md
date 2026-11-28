@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-28 06:30 UTC — [autopilot] FYNX Trade: equity and open profit move live with the prices
+
+- In the FYNX Trade terminal, the account bar (equity, floating profit/loss, margin, free margin, margin level and the room left before the loss limit) and the profit of each open trade in the Positions tab now move the moment a new price arrives, instead of jumping every 2 seconds. Prices, trades and account figures now always agree with each other.
+- The figures use exactly the same calculation as the trading engine and the server's own contract size and leverage, so what the trader sees is what the engine sees. A small green dot next to a figure shows it is moving with live prices.
+- Honest by design: if anything needed for the calculation is missing (a price, a currency conversion, or the server's trading conditions), the terminal shows the server's last figures instead of guessing. Loss limits and margin are still checked only by the trading server.
+- Nothing to set up: it switches on by itself once the trading engine and price feed are connected.
+- See it once the engine is connected: https://www.fynxfunded.com/trade/access
+
 ## 2026-11-28 02:45 UTC — [autopilot] FYNX Trade: prices that tick live (ready for when the price feed is connected)
 
 - New, ready for the trading engine: the FYNX Trade terminal can now receive every new price the moment the price provider sends it, a few times per second, instead of only when the account refreshes every 2 seconds. Market Watch, the price bar above the chart, the BUY/SELL buttons and the order ticket all use the newest price, which is the same price orders fill at.

@@ -4,6 +4,7 @@ import { createGateway, type GatewayStatus, type QuoteStreamState, type TradingG
 import type { Snapshot } from "@/engine/venue";
 import type { QuoteBook } from "@/engine/types";
 import { mergeQuotes } from "@/engine/quote-stream";
+import { liveMetrics } from "@/engine/live-metrics";
 
 export interface EngineHandle {
   gateway: TradingGateway;
@@ -16,6 +17,13 @@ export interface EngineHandle {
    * the server does not stream them (prices then refresh with the account).
    */
   quoteStream: QuoteStreamState;
+  /**
+   * true while the account figures (equity, open P/L, margin, free margin,
+   * margin level, room to the loss limit) are revalued at streamed prices newer
+   * than the last account refresh (src/engine/live-metrics.ts). false: they are
+   * the trading server's figures from the last refresh.
+   */
+  liveFigures: boolean;
   /** Runs a gateway command and keeps the latest snapshot; returns false when it failed. */
   run: (fn: (g: TradingGateway) => Promise<Snapshot>) => Promise<boolean>;
 }
@@ -92,7 +100,14 @@ export function useEngine(accountId: string | null, gatewayOverride?: TradingGat
     document.addEventListener("visibilitychange", onVisibility);
     return () => { document.removeEventListener("visibilitychange", onVisibility); end(); };
   }, [gateway, wantStream]);
-  const merged = useMemo(() => (snapshot && Object.keys(live).length ? { ...snapshot, quotes: mergeQuotes(snapshot.quotes, live) } : snapshot), [snapshot, live]);
+  const instruments = status?.instruments;
+  const { merged, liveFigures } = useMemo(() => {
+    if (!snapshot || !Object.keys(live).length) return { merged: snapshot, liveFigures: false };
+    const quotes = mergeQuotes(snapshot.quotes, live);
+    // Equity and open P/L follow the streamed prices with the engine's own maths; the server's figures otherwise.
+    const lm = liveMetrics(snapshot, quotes, instruments);
+    return { merged: { ...snapshot, quotes, metrics: lm.metrics }, liveFigures: lm.live };
+  }, [snapshot, live, instruments]);
 
   const run = useCallback(async (fn: (g: TradingGateway) => Promise<Snapshot>) => {
     setBusy(true); setError("");
@@ -101,7 +116,7 @@ export function useEngine(accountId: string | null, gatewayOverride?: TradingGat
     finally { setBusy(false); }
   }, [gateway]);
 
-  return { gateway, status, snapshot: merged, error, busy, quoteStream, run };
+  return { gateway, status, snapshot: merged, error, busy, quoteStream, liveFigures, run };
 }
 
 /** Short label for the engine status pill. The full sentence from the server is its tooltip. */

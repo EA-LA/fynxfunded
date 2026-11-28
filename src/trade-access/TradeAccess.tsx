@@ -34,6 +34,7 @@ import { newsBlocks, newsHoldSentence, newsNoteSentence, pairNews } from './news
 import type { TradingGateway } from '@/engine/gateway';
 import type { Snapshot } from '@/engine/venue';
 import { profitUsd } from '@/engine/core';
+import { livePositionProfit } from '@/engine/live-metrics';
 import type { Deal, HistoryPage, InstrumentSpec, QuoteBook } from '@/engine/types';
 import TvWidget, { readLiveConsent, saveLiveConsent } from './TvWidget';
 import PositionEditor from './PositionEditor';
@@ -179,7 +180,7 @@ export default function TradeAccess({ gateway }: { gateway?: TradingGateway } = 
           <button aria-label="Sign out" className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 hover:bg-secondary" onClick={() => void signOut().catch(() => setError('Sign out could not finish. Try again.'))}><LogOut size={15} className="sm:hidden" aria-hidden="true" /><span className="hidden sm:inline">Sign out</span></button>
         </div>
       </div>
-      <AccountStrip account={visible} loading={loading} snapshot={engine.snapshot} />
+      <AccountStrip account={visible} loading={loading} snapshot={engine.snapshot} live={engine.liveFigures} />
     </header>
 
     {!tradingLive && <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs sm:px-5" role="note" data-testid="trading-soon">
@@ -255,7 +256,7 @@ function QuoteBar({ pair, quote, quotes, onTrade }: { pair: ForexPair; quote?: {
   </div>;
 }
 
-function AccountStrip({ account, loading, snapshot }: { account: Account | null; loading: boolean; snapshot: Snapshot | null }) {
+function AccountStrip({ account, loading, snapshot, live = false }: { account: Account | null; loading: boolean; snapshot: Snapshot | null; live?: boolean }) {
   const m = snapshot?.metrics;
   const gaps = m ? metricsGaps(m) : null;
   const tone = (v: number) => (v < 0 ? 'text-red-500' : v > 0 ? 'text-emerald-500' : '');
@@ -269,13 +270,17 @@ function AccountStrip({ account, loading, snapshot }: { account: Account | null;
       ? [['Balance', money(account.balance)], ['Equity', money(account.equity)], ['Floating P/L', money(account.equity - account.balance), tone(account.equity - account.balance)], ['Margin', money(0)], ['Free margin', money(account.equity)], ['Stage', `Phase ${account.currentPhase}`]]
       : [['Balance', '—'], ['Equity', '—'], ['Floating P/L', '—'], ['Margin', '—'], ['Free margin', '—'], ['Stage', loading ? 'Loading…' : 'No account']];
   return <div className="border-t">
-    <dl className="flex gap-px overflow-x-auto bg-border text-xs" aria-label="Account summary">
-      {items.map(([label, value, t]) => <div key={label} className="min-w-[100px] flex-1 bg-card px-3 py-1.5 sm:min-w-[110px]"><dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</dt><dd className={`font-mono text-sm font-semibold tabular-nums ${t ?? ''}`}>{value}</dd></div>)}
+    <dl className="flex gap-px overflow-x-auto bg-border text-xs" aria-label="Account summary" data-live={live ? 'true' : 'false'}>
+      {items.map(([label, value, t]) => <div key={label} className="min-w-[100px] flex-1 bg-card px-3 py-1.5 sm:min-w-[110px]"><dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}{live && LIVE_FIGURES.has(label) && <span data-testid="live-figure" title="Moves with the live prices between account refreshes. The trading server checks your limits and margin on its own prices." className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle" aria-hidden="true" />}</dt><dd className={`font-mono text-sm font-semibold tabular-nums ${t ?? ''}`}>{value}</dd></div>)}
     </dl>
+    {live && <p className="sr-only" data-testid="live-figures-note">Equity, open profit and margin move with the live prices between account refreshes.</p>}
     {stopOut && <p role="status" data-testid="stop-out-note" className={`px-3 py-1 text-[11px] ${stopOut.reached ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'}`}>{stopOut.text}</p>}
     {gaps?.message && <p role="status" data-testid="strip-prices-missing" className="bg-amber-500/10 px-3 py-1 text-[11px] text-amber-700 dark:text-amber-300">{gaps.message}</p>}
   </div>;
 }
+
+/** Account strip figures that move with streamed prices (balance only changes when a trade closes). */
+const LIVE_FIGURES = new Set(['Equity', 'Floating P/L', 'Margin', 'Free margin', 'Margin level', 'Room to loss limit']);
 
 /** Whether prices tick live from the server's stream or refresh with the account every few seconds. */
 function StreamBadge({ state }: { state: QuoteStreamState }) {
@@ -641,7 +646,7 @@ function EngineTables({ tab, engine, hasAccount }: { tab: Exclude<ToolTab, 'acco
     {tab === 'history' && snap && <StatementBar accountId={snap.state.accountId} deals={[...snap.state.history, ...archive.pages.flatMap(p => p.deals)]} archivedNotLoaded={Math.max(0, (snap.state.archived?.deals ?? 0) - archive.shown)} />}
     <table className="term-table w-full text-xs"><thead className="bg-secondary/40 text-muted-foreground"><tr>{headers.map((h, i) => <th key={h || i} scope="col" className={head}>{h}</th>)}</tr></thead>
       <tbody>
-        {tab === 'positions' && snap?.state.positions.map(p => { const q = snap.quotes[p.symbol]; const cur = q ? (p.side === 'buy' ? q.bid : q.ask) : undefined; const pr = floatingUsd(p.symbol, p.side, p.lots, p.entryPrice, cur, snap.quotes) + (p.swap ?? 0); return <Fragment key={p.id}><tr className="border-b border-border/60">
+        {tab === 'positions' && snap?.state.positions.map(p => { const q = snap.quotes[p.symbol]; const cur = q ? (p.side === 'buy' ? q.bid : q.ask) : undefined; const conditionsPr = livePositionProfit(p, snap.quotes, engine.status?.instruments); const pr = Number.isFinite(conditionsPr) ? conditionsPr : floatingUsd(p.symbol, p.side, p.lots, p.entryPrice, cur, snap.quotes) + (p.swap ?? 0); return <Fragment key={p.id}><tr className="border-b border-border/60">
           <td className={`${cell} term-head font-semibold`}>{p.symbol}<span className={`lg:hidden ${p.side === 'buy' ? 'text-blue-500' : 'text-red-500'}`}>{p.side} {p.lots.toFixed(2)}</span></td><td data-label="Ticket" className={cell}>{p.id}</td><td data-label="Opened" className={cell}>{time(p.openedAt)}</td><td data-label="Type" className={`${cell} term-hide-sm ${p.side === 'buy' ? 'text-blue-500' : 'text-red-500'}`}>{p.side}</td><td data-label="Volume" className={`${cell} term-hide-sm`}>{p.lots.toFixed(2)}</td><td data-label="Open price" className={cell}>{px(p.symbol, p.entryPrice)}</td><td data-label="S/L" className={cell}>{px(p.symbol, p.stopLoss)}{p.trailingStop && <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary" title={`Trailing stop ${p.trailingStop.pips} pips: the stop follows the price and only moves towards profit`}>trail {p.trailingStop.pips}p</span>}</td><td data-label="T/P" className={cell}>{px(p.symbol, p.takeProfit)}</td><td data-label="Current" className={cell}>{px(p.symbol, cur)}</td><td data-label="Swap" className={cell}>{money(p.swap ?? 0)}</td>
           <td data-label="Profit" className={`${cell} font-semibold ${pr < 0 ? 'text-red-500' : pr > 0 ? 'text-emerald-500' : ''}`}>{Number.isFinite(pr) ? money(pr) : '—'}</td>
           <td className="term-actions whitespace-nowrap px-3 py-1"><button type="button" aria-expanded={editing === p.id} onClick={() => { setNotice(''); setEditing(editing === p.id ? null : p.id); }} className="mr-1 rounded border px-2 py-0.5 hover:bg-secondary" aria-label={`Edit stop loss, take profit or volume of ${p.symbol} position ${p.id}`}><Pencil size={12} className="inline" /><span className="ml-1 lg:hidden">Edit</span></button>{(() => { const m = pairMarket(engine.status, p.symbol, now); return <button type="button" disabled={engine.busy || !m.open} title={m.open ? undefined : closedSentence(p.symbol, m, now)} onClick={() => accountId && void engine.run(g => g.closePosition(accountId, p.id))} className="rounded border px-2 py-0.5 hover:bg-secondary disabled:opacity-40" aria-label={m.open ? `Close ${p.symbol} position ${p.id}` : `Close ${p.symbol} position ${p.id} (market closed)`}><X size={12} className="inline" /><span className="ml-1 lg:hidden">Close</span></button>; })()}</td>
