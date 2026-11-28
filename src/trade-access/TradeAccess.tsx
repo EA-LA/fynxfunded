@@ -50,6 +50,7 @@ import DailyStatement from './DailyStatement';
 import { todayLow } from './daily-statement';
 import { newlyWarned, warningKey, warningSentence } from './near-limit';
 import ContractSpec from './ContractSpec';
+import { daySentence, pairDay, percentLabel, pipsLabel, type DayView } from './day-range';
 import AlertsPanel from './AlertsPanel';
 import JournalPanel from './JournalPanel';
 import { firedSentence, newlyFired } from './alerts';
@@ -209,7 +210,7 @@ export default function TradeAccess({ gateway }: { gateway?: TradingGateway } = 
             {INTERVALS.map(([id, label]) => <button key={id} type="button" aria-pressed={chartInterval === id} onClick={() => setChartInterval(id)} className={`rounded px-2 py-1 text-xs font-medium ${chartInterval === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-secondary'}`}>{label}</button>)}
           </div>
         </div>
-        <QuoteBar pair={pair} quote={chartQuote} quotes={engine.snapshot?.quotes} onTrade={quickTrade} />
+        <QuoteBar pair={pair} quote={chartQuote} quotes={engine.snapshot?.quotes} status={engine.status} onTrade={quickTrade} />
         {live && <TvWidget key={`info-${pair.symbol}-${dark}`} title={`${pairLabel(pair)} live price`} script="symbol-info" className="hidden h-[96px] overflow-hidden border-b sm:block" config={{ symbol: pair.tvSymbol, width: '100%', locale: 'en', colorTheme: dark ? 'dark' : 'light', isTransparent: true }} />}
         <div className="relative min-h-[58vh] flex-1 lg:min-h-[420px]">
           {live
@@ -245,14 +246,36 @@ export default function TradeAccess({ gateway }: { gateway?: TradingGateway } = 
   </div>;
 }
 
-/** Chart header strip: the trading server's bid/ask for the pair and one-tap SELL/BUY into the order panel. */
-function QuoteBar({ pair, quote, quotes, onTrade }: { pair: ForexPair; quote?: { bid: number; ask: number }; quotes?: QuoteBook | null; onTrade: (side: Side) => void }) {
+/** Chart header strip: the trading server's bid/ask for the pair, one-tap SELL/BUY into the order panel, and today's range. */
+function QuoteBar({ pair, quote, quotes, status, onTrade }: { pair: ForexPair; quote?: { bid: number; ask: number; time?: number }; quotes?: QuoteBook | null; status?: GatewayStatus | null; onTrade: (side: Side) => void }) {
   const spread = spreadOf(pair, quote, quotes);
+  const day = pairDay(status, pair, quote && quote.time !== undefined ? { bid: quote.bid, time: quote.time } : null);
   const btn = 'flex min-w-0 flex-1 flex-col items-center rounded-md px-2 py-1.5 font-semibold text-white transition active:scale-[.98]';
-  return <div className="flex items-stretch gap-2 border-b px-3 py-2" data-testid="quote-bar">
-    <button type="button" onClick={() => onTrade('sell')} aria-label={`Sell ${pair.symbol}`} className={`${btn} bg-red-600 hover:bg-red-700`}><span className="text-[10px] uppercase tracking-wider opacity-80">Sell</span><span className="font-mono text-sm tabular-nums">{quote ? quote.bid.toFixed(pair.digits) : '—'}</span></button>
-    <div className="flex shrink-0 flex-col items-center justify-center px-1 text-center"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Spread</span><span className="font-mono text-xs tabular-nums">{spread ? spread.pips.toFixed(1) : '—'}</span></div>
-    <button type="button" onClick={() => onTrade('buy')} aria-label={`Buy ${pair.symbol}`} className={`${btn} bg-blue-600 hover:bg-blue-700`}><span className="text-[10px] uppercase tracking-wider opacity-80">Buy</span><span className="font-mono text-sm tabular-nums">{quote ? quote.ask.toFixed(pair.digits) : '—'}</span></button>
+  return <div className="border-b px-3 py-2" data-testid="quote-bar">
+    <div className="flex items-stretch gap-2">
+      <button type="button" onClick={() => onTrade('sell')} aria-label={`Sell ${pair.symbol}`} className={`${btn} bg-red-600 hover:bg-red-700`}><span className="text-[10px] uppercase tracking-wider opacity-80">Sell</span><span className="font-mono text-sm tabular-nums">{quote ? quote.bid.toFixed(pair.digits) : '—'}</span></button>
+      <div className="flex shrink-0 flex-col items-center justify-center px-1 text-center"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Spread</span><span className="font-mono text-xs tabular-nums">{spread ? spread.pips.toFixed(1) : '—'}</span></div>
+      <button type="button" onClick={() => onTrade('buy')} aria-label={`Buy ${pair.symbol}`} className={`${btn} bg-blue-600 hover:bg-blue-700`}><span className="text-[10px] uppercase tracking-wider opacity-80">Buy</span><span className="font-mono text-sm tabular-nums">{quote ? quote.ask.toFixed(pair.digits) : '—'}</span></button>
+    </div>
+    {day && <DayRangeStrip pair={pair} day={day} />}
+  </div>;
+}
+
+/** Today's low–high with the bid's place in it and the change from yesterday's close, from the trading server's prices. */
+function DayRangeStrip({ pair, day }: { pair: ForexPair; day: DayView }) {
+  const sentence = daySentence(pair, day);
+  const up = (day.change?.price ?? 0) > 0, down = (day.change?.price ?? 0) < 0;
+  return <div className="mt-2 grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-0.5 text-[11px]" data-testid="day-range" data-complete={day.complete ? 'true' : 'false'} title={sentence}>
+    <span className="col-span-3 flex flex-wrap items-baseline justify-between gap-x-2 text-muted-foreground">
+      <span className="uppercase tracking-wider text-[10px]">Today{day.complete ? '' : ` since ${new Date(day.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`} · range {day.rangePips.toFixed(1)} pips</span>
+      {day.change
+        ? <span data-testid="day-change" className={`font-mono font-semibold tabular-nums ${up ? 'text-emerald-600 dark:text-emerald-400' : down ? 'text-red-500' : 'text-foreground'}`}>{pipsLabel(day.change.pips)} · {percentLabel(day.change.percent)}</span>
+        : <span data-testid="day-change-missing">Change: waiting for a full day</span>}
+    </span>
+    <span className="font-mono tabular-nums text-muted-foreground"><span className="sr-only">Low </span>{day.low.toFixed(pair.digits)}</span>
+    <span className="relative h-1.5 rounded-full bg-secondary" aria-hidden="true"><span className="absolute top-1/2 h-3 w-1 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-primary" style={{ left: `${(day.position * 100).toFixed(1)}%` }} /></span>
+    <span className="font-mono tabular-nums text-muted-foreground"><span className="sr-only">High </span>{day.high.toFixed(pair.digits)}</span>
+    <span className="sr-only">{sentence}</span>
   </div>;
 }
 
@@ -321,7 +344,7 @@ function MarketWatch({ selected, onSelect, status, quotes, stream = 'off', now }
             <span className="flex items-center gap-1.5 font-mono text-sm font-semibold">{p.symbol}{(() => { const n = pairNews(status, p, now); const soon = n.active ?? (n.upcoming[0] && n.upcoming[0].from - now <= 15 * 60_000 ? n.upcoming[0] : null); return soon && m.open ? <span data-testid={`news-${p.symbol}`} title={newsNoteSentence(n, p.symbol, now) ?? undefined} className={`inline-flex items-center gap-0.5 rounded px-1 py-px font-sans text-[10px] font-normal ${n.active && n.enforce ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-secondary text-muted-foreground'}`}><Newspaper size={9} aria-hidden="true" />{n.active ? 'News now' : 'News soon'}</span> : null; })()}{!m.open && <span data-testid={`closed-${p.symbol}`} title={closedSentence(p.symbol, m, now)} className="inline-flex items-center gap-0.5 rounded bg-secondary px-1 py-px font-sans text-[10px] font-normal text-muted-foreground"><LockKeyhole size={9} aria-hidden="true" />{special || 'Closed'}</span>}</span>
             <span className="block truncate text-[11px] text-muted-foreground">{pairName(p)}</span>
           </button>
-          {priced ? (() => { const q = quotes?.[p.symbol], d = dir.current[p.symbol], tone = d === 1 ? 'text-blue-500' : d === -1 ? 'text-red-500' : ''; const sp = spreadOf(p, q, quotes); return <button type="button" tabIndex={-1} onClick={() => onSelect(p)} className="grid w-[132px] grid-cols-2 gap-x-1 text-right font-mono text-[13px] font-semibold tabular-nums" data-testid={`watch-price-${p.symbol}`}><span className={tone}>{q ? q.bid.toFixed(p.digits) : '—'}</span><span className={tone}>{q ? q.ask.toFixed(p.digits) : '—'}</span><span className="col-span-2 text-[10px] font-normal text-muted-foreground">{sp ? `spread ${sp.pips.toFixed(1)}` : `pip ${p.pipSize}`}</span></button>; })()
+          {priced ? (() => { const q = quotes?.[p.symbol], d = dir.current[p.symbol], tone = d === 1 ? 'text-blue-500' : d === -1 ? 'text-red-500' : ''; const sp = spreadOf(p, q, quotes); return <button type="button" tabIndex={-1} onClick={() => onSelect(p)} className="grid w-[132px] grid-cols-2 gap-x-1 text-right font-mono text-[13px] font-semibold tabular-nums" data-testid={`watch-price-${p.symbol}`}><span className={tone}>{q ? q.bid.toFixed(p.digits) : '—'}</span><span className={tone}>{q ? q.ask.toFixed(p.digits) : '—'}</span><span className="col-span-2 text-[10px] font-normal text-muted-foreground">{sp ? `spread ${sp.pips.toFixed(1)}` : `pip ${p.pipSize}`}{(() => { const dv = pairDay(status, p, q); if (!dv?.change) return null; const c = dv.change.price; return <> · <span data-testid={`watch-change-${p.symbol}`} title={`Change today against yesterday's last bid (${dv.prevClose?.toFixed(p.digits)}), from the trading server's prices`} className={c > 0 ? 'text-emerald-600 dark:text-emerald-400' : c < 0 ? 'text-red-500' : ''}>{percentLabel(dv.change.percent)}</span></>; })()}</span></button>; })()
             : <span className="font-mono text-[11px] text-muted-foreground">{p.pipSize}</span>}
           <button type="button" onClick={() => setSpecFor(p)} aria-label={`Contract specification for ${p.symbol}`} data-testid={`watch-spec-${p.symbol}`} className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"><Info size={14} aria-hidden="true" /></button>
           <button type="button" onClick={() => toggleFavorite(p.symbol)} aria-pressed={fav} aria-label={`${fav ? 'Remove' : 'Add'} ${p.symbol} ${fav ? 'from' : 'to'} favourites`} className="grid h-6 w-6 place-items-center"><Star size={14} className={fav ? 'fill-amber-400 text-amber-400' : 'text-muted-foreground'} /></button>

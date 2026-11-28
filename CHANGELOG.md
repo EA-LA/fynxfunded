@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-28 10:25 UTC — [autopilot] FYNX Trade: today's high, low and change for every pair
+
+- In the FYNX Trade terminal, under the SELL / BUY price bar there is now a "Today" line: the day's lowest and highest price, a marker showing where the price is between them, how wide the day's range is in pips, and how much the pair has moved since yesterday's close (in pips and percent, green up / red down).
+- Market Watch shows each pair's change since yesterday's close in percent next to the spread, so the movers of the day stand out at a glance.
+- The trading day starts at 17:00 New York time, the standard forex day. The figures come from the trading server's own prices (the same prices orders fill at) and the high and low move with the live price stream.
+- Honest by design: if the trading server started in the middle of the day it says "Today since 14:05" instead of pretending to know the full day, and it shows no change until it has seen yesterday's last price. Nothing is invented.
+- Nothing to set up: it switches on by itself once the trading engine and price feed are connected.
+- See it once the engine is connected: https://www.fynxfunded.com/trade/access
+
 ## 2026-11-28 06:30 UTC — [autopilot] FYNX Trade: equity and open profit move live with the prices
 
 - In the FYNX Trade terminal, the account bar (equity, floating profit/loss, margin, free margin, margin level and the room left before the loss limit) and the profit of each open trade in the Positions tab now move the moment a new price arrives, instead of jumping every 2 seconds. Prices, trades and account figures now always agree with each other.

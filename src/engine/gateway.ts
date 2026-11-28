@@ -7,6 +7,7 @@ import type { TradingConditions } from "./venue";
 import { pausedMessage } from "./trading-pause";
 import type { NewsState, NewsWindow } from "./news";
 import type { Quote } from "./types";
+import { parseDayRanges, type DayRange } from "./day-range";
 import { parseStreamQuotes, QUOTE_STREAM_PATH, SseParser } from "./quote-stream";
 
 /**
@@ -68,6 +69,12 @@ export interface GatewayStatus {
    * the account every 2 s, as before.
    */
   quoteStream?: boolean;
+  /**
+   * Today's high, low, first and latest bid and yesterday's close per symbol
+   * (src/engine/day-range.ts), from the prices the server received. Missing:
+   * the terminal shows no day range or change (it never guesses them).
+   */
+  dayRanges?: Record<string, DayRange>;
 }
 
 /** State of a live price stream, for the terminal's "Live prices" label. */
@@ -401,7 +408,8 @@ export class HttpGateway implements TradingGateway {
       const paused = parsePaused((s as { paused?: unknown } | null)?.paused);
       const news = parseNews((s as { news?: unknown } | null)?.news);
       const markets = parseMarkets(s?.markets), instruments = parseInstruments(s?.instruments), schedule = parseSchedule(s?.schedule);
-      return { connected: true, priceFeed: !!s?.priceFeed, execution: !!s?.execution, message: (typeof s?.message === "string" && s.message) || "Connected.", ...(markets ? { markets } : {}), ...(instruments ? { instruments } : {}), ...(schedule ? { schedule } : {}), ...(s?.notices === true ? { notices: true } : {}), ...(paused ? { paused } : {}), ...(news ? { news } : {}), ...((s as { quoteStream?: unknown } | null)?.quoteStream === true ? { quoteStream: true } : {}) };
+      const dayRanges = parseDayRanges((s as { dayRanges?: unknown } | null)?.dayRanges);
+      return { ...(dayRanges ? { dayRanges } : {}), connected: true, priceFeed: !!s?.priceFeed, execution: !!s?.execution, message: (typeof s?.message === "string" && s.message) || "Connected.", ...(markets ? { markets } : {}), ...(instruments ? { instruments } : {}), ...(schedule ? { schedule } : {}), ...(s?.notices === true ? { notices: true } : {}), ...(paused ? { paused } : {}), ...(news ? { news } : {}), ...((s as { quoteStream?: unknown } | null)?.quoteStream === true ? { quoteStream: true } : {}) };
     } catch (e) {
       return { connected: false, priceFeed: false, execution: false, message: e instanceof Error ? e.message : "Not connected." };
     }
@@ -430,7 +438,7 @@ export class LocalGatewayAdapter implements TradingGateway {
     const p = this.options.pause?.();
     if (p) throw new EngineError("trading_paused", pausedMessage(p));
   }
-  async status(): Promise<GatewayStatus> { const live = Object.keys(this.venue.quotes).length > 0; const p = this.options.pause?.(); const news = this.venue.newsStatus(); return { ...(p ? { paused: { reason: p.reason, since: p.since, until: p.until, ...(p.holdPending ? { holdPending: true } : {}) } } : {}), connected: true, priceFeed: live, execution: live, message: live ? "Local engine running." : "Local engine waiting for prices.", markets: this.venue.markets(), instruments: this.venue.conditions(), schedule: this.venue.schedule(), ...(this.options.notices ? { notices: true } : {}), ...(news ? { news } : {}), quoteStream: true }; }
+  async status(): Promise<GatewayStatus> { const live = Object.keys(this.venue.quotes).length > 0; const p = this.options.pause?.(); const news = this.venue.newsStatus(); return { ...(p ? { paused: { reason: p.reason, since: p.since, until: p.until, ...(p.holdPending ? { holdPending: true } : {}) } } : {}), connected: true, priceFeed: live, execution: live, message: live ? "Local engine running." : "Local engine waiting for prices.", markets: this.venue.markets(), instruments: this.venue.conditions(), schedule: this.venue.schedule(), ...(Object.keys(this.venue.dayRanges()).length ? { dayRanges: this.venue.dayRanges() } : {}), ...(this.options.notices ? { notices: true } : {}), ...(news ? { news } : {}), quoteStream: true }; }
   snapshot(id: string) { return this.venue.snapshot(id); }
   async placeOrder(id: string, order: OrderRequest) { this.refuseWhilePaused(); return this.venue.place(id, order); }
   closePosition(id: string, positionId: string, lots?: number) { return this.venue.close(id, positionId, lots); }

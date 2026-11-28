@@ -9,6 +9,7 @@ import { noHedging } from "./hedging";
 import { stopOnTargetField, stopsOnTarget } from "./target-stop";
 import { appendJournal, journalFor, refusalEntry, type JournalCommand } from "./journal";
 import { RISK_MAX_PERCENT, RISK_MIN_PERCENT, tradeRiskRule, validRiskPercent, type TradeRiskRule } from "./trade-risk";
+import { DayRangeBook, type DayRange } from "./day-range";
 import { applySpread, normalSpreadRule, spreadRuleFor, spreadRuleProblem, type SpreadRule } from "./spread";
 import { DEFAULT_WEEKEND_CLOSE_MINUTES, WEEKEND_CLOSE_MAX_MINUTES, WEEKEND_CLOSE_MIN_MINUTES, validWeekendMinutes } from "./weekend";
 
@@ -357,6 +358,7 @@ export class LocalVenue {
   private queue: Promise<unknown> = Promise.resolve();
   private newsSource: (() => NewsState | null) | null = null;
   private pauseSource: (() => { holdPending?: boolean } | null) | null = null;
+  private days: DayRangeBook | null = null;
   constructor(
     private specs: Record<string, InstrumentSpec>,
     private store: AccountStore,
@@ -372,17 +374,28 @@ export class LocalVenue {
    * terminal all see the same price) and open accounts can be ticked by the host.
    */
   connect(feed: QuoteFeed): () => void {
+    const days = (this.days ??= new DayRangeBook(this.clock()));
     return feed.subscribe(Object.keys(this.specs), raw => {
       const spec = this.specs[raw.symbol];
       if (!spec) return;
       const q = applySpread(raw, spec);
       this.quotes[q.symbol] = q;
+      days.update(q);
       this.quoteListeners.forEach(l => l(q));
     });
   }
 
   /** Called after every stored quote, e.g. to nudge the EngineRunner (runner.ts) so stops are checked on new prices. */
   onQuote(listener: (q: Quote) => void) { this.quoteListeners.add(listener); return () => this.quoteListeners.delete(listener); }
+
+  /**
+   * Today's high, low, first and latest bid and yesterday's close per symbol
+   * (src/engine/day-range.ts), from the prices this server received since its
+   * price feed was connected, for `/v1/status` `dayRanges`.
+   */
+  dayRanges(symbols?: string[]): Record<string, DayRange> {
+    return this.days ? this.days.ranges(this.clock(), symbols) : {};
+  }
 
   /** Open/closed, reason and next change for every symbol (or the given ones), for `/v1/status`. */
   markets(symbols: string[] = Object.keys(this.specs)): Record<string, MarketState> {
