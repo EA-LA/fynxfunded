@@ -14,6 +14,11 @@
  * since it started, so a range is marked `complete: false` when the server
  * started after the day began, and `prevClose` (yesterday's last bid, the
  * reference for "change") is only given when the server saw the previous day.
+ *
+ * While a market is closed (weekend, holiday) the last trading day's finished
+ * range stays on show, marked `final: true`, until the new day's first price;
+ * prices a provider sends while the market is closed never start a new day
+ * (LocalVenue only feeds prices inside the symbol's trading hours).
  */
 
 import { zoneOffsetMinutes } from "./hours";
@@ -57,7 +62,16 @@ export interface DayRange {
   complete: boolean;
   /** Yesterday's (the previous trading day's) last bid; only when the server saw that day. */
   prevClose?: number;
+  /**
+   * true when the market is closed now (weekend, holiday) and this is the last
+   * trading day's finished range, kept on show until the market reopens.
+   * Missing = the current market day.
+   */
+  final?: true;
 }
+
+/** A finished day is shown while the market is closed for at most this long after it began (long holiday closures included). */
+export const MAX_FINAL_AGE_MS = 6 * DAY;
 
 interface Entry { range: DayRange }
 
@@ -94,12 +108,19 @@ export class DayRangeBook {
    * The ranges of the market day `now` belongs to, per symbol (or the given
    * ones). A symbol with no price yet today is left out, so a stale range from
    * an earlier day is never shown as today's.
+   *
+   * With `isClosed`: while a symbol's market is closed (weekend, holiday) its
+   * last trading day's range is kept, marked `final: true`, until the first
+   * price of the new day (at most `MAX_FINAL_AGE_MS` after that day began).
+   * While the market is open an earlier day is never shown.
    */
-  ranges(now: number, symbols?: string[]): Record<string, DayRange> {
+  ranges(now: number, symbols?: string[], isClosed?: (symbol: string) => boolean): Record<string, DayRange> {
     const start = marketDayStart(now), out: Record<string, DayRange> = {};
     for (const [symbol, e] of this.entries) {
       if (symbols && !symbols.includes(symbol)) continue;
-      if (e.range.dayStart === start) out[symbol] = { ...e.range };
+      const r = { ...e.range };
+      if (r.dayStart === start) out[symbol] = r;
+      else if (r.dayStart < start && now - r.dayStart <= MAX_FINAL_AGE_MS && isClosed?.(symbol)) out[symbol] = { ...r, final: true };
     }
     return out;
   }
@@ -119,6 +140,9 @@ export function dayChange(range: Pick<DayRange, "prevClose">, bid: number): { ch
  */
 export function withLivePrice(range: DayRange, q: Pick<Quote, "bid" | "time"> | undefined): DayRange | null {
   if (!q || !Number.isFinite(q.bid) || q.bid <= 0 || !Number.isFinite(q.time)) return range;
+  // A finished day (market closed) is never extended; a price of a new day means the market reopened.
+  // A finished day (market closed) is never changed by live prices: the server's next status brings the new day once the market reopens.
+  if (range.final) return range;
   if (q.time < range.dayStart) return range;
   if (q.time >= nextMarketDayStart(range.dayStart)) return null;
   if (q.time < range.since) return range;
@@ -142,7 +166,8 @@ export function parseDayRanges(raw: unknown): Record<string, DayRange> | undefin
     if (d.low > d.high || d.open < d.low || d.open > d.high || d.last < d.low || d.last > d.high) continue;
     if (d.since < d.dayStart || d.since - d.dayStart > DAY + HOUR || d.highAt < d.since || d.lowAt < d.since) continue;
     if (r.prevClose !== undefined && !pos(r.prevClose)) continue;
-    out[symbol] = { dayStart: d.dayStart, open: d.open, high: d.high, low: d.low, last: d.last, highAt: d.highAt, lowAt: d.lowAt, since: d.since, complete: d.complete, ...(r.prevClose !== undefined ? { prevClose: r.prevClose as number } : {}) };
+    if (r.final !== undefined && r.final !== true) continue;
+    out[symbol] = { dayStart: d.dayStart, open: d.open, high: d.high, low: d.low, last: d.last, highAt: d.highAt, lowAt: d.lowAt, since: d.since, complete: d.complete, ...(r.prevClose !== undefined ? { prevClose: r.prevClose as number } : {}), ...(r.final === true ? { final: true as const } : {}) };
   }
   return Object.keys(out).length ? out : undefined;
 }

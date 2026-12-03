@@ -25,6 +25,8 @@ export interface DayView {
   prevClose: number | null;
   /** Range in pips. */
   rangePips: number;
+  /** true while the market is closed: this is the last trading day's finished range, not today's. */
+  final: boolean;
 }
 
 export function pairDay(status: GatewayStatus | null | undefined, pair: Pick<ForexPair, "symbol" | "pipSize">, quote: Pick<Quote, "bid" | "time"> | undefined | null): DayView | null {
@@ -40,6 +42,7 @@ export function pairDay(status: GatewayStatus | null | undefined, pair: Pick<For
     change: c ? { price: c.change, pips: Math.round((c.change / pair.pipSize) * 10) / 10, percent: c.percent } : null,
     complete: r.complete, since: r.since, dayStart: r.dayStart, prevClose: r.prevClose ?? null,
     rangePips: Math.round((span / pair.pipSize) * 10) / 10,
+    final: r.final === true,
   };
 }
 
@@ -62,9 +65,27 @@ const hm = (ms: number, utc: boolean) => {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 };
 
+const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** Weekday a market day is named after: the day it closes on (17:00 New York), e.g. the day that opens Thursday evening is "Friday". */
+export function tradingDayName(dayStart: number): string {
+  return WEEKDAY[new Date(dayStart + 12 * 3_600_000).getUTCDay()];
+}
+
+/** The price bar's heading: "Today", "Today since 14:05", or "Last trading day · Friday" while the market is closed. */
+export function dayHeading(day: DayView): string {
+  if (day.final) return `Last trading day · ${tradingDayName(day.dayStart)}`;
+  return day.complete ? "Today" : `Today since ${new Date(day.since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 /** Plain sentence about what the range covers, for the price bar's tooltip and screen readers. */
 export function daySentence(pair: Pick<ForexPair, "symbol" | "digits">, day: DayView, utc = false): string {
   const zone = utc ? " UTC" : "";
+  if (day.final) {
+    const name = tradingDayName(day.dayStart);
+    const cover = day.complete ? "the whole day" : `since ${hm(day.since, utc)}${zone} only (the trading server started after that day began)`;
+    const ref = day.change ? ` Change is ${name}'s last bid against the day before's last bid, ${day.prevClose?.toFixed(pair.digits)}.` : " No change is shown because the trading server did not see the day before's last price.";
+    return `The market is closed. ${pair.symbol} bid range of the last trading day (${name}, ${cover}), from the trading server's own prices; it is replaced by today's range with the first price after the market reopens.${ref}`;
+  }
   const from = day.complete
     ? `since the market day began at ${hm(day.dayStart, utc)}${zone} (17:00 New York)`
     : `since ${hm(day.since, utc)}${zone} only: the trading server started after today's market day began, so the full day's high and low are not known`;

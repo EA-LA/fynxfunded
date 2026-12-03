@@ -1,7 +1,7 @@
 import { addAlert, archiveHistory, setNotices, cancelOrder, removeAlert, closePosition, reversePosition, metrics, modifyOrder, modifyPosition, newAccount, placeOrder, targetReport, targetStop, tick, type EngineContext, type OrderChange, type PositionChange, type Step } from "./core";
 import type { AccountMetrics, AccountState, AlertRequest, ArchiveChunk, EngineEvent, HistoryPage, NoticeChange, InstrumentSpec, OrderRequest, Quote, QuoteBook, RuleSet, SwapRates, TargetReport } from "./types";
 import { newsStatus, type NewsState } from "./news";
-import { FOREX_HOURS, marketState, scheduleBetween, type MarketState, type Schedule, type TradingHours } from "./hours";
+import { FOREX_HOURS, isMarketOpen, marketState, scheduleBetween, type MarketState, type Schedule, type TradingHours } from "./hours";
 import { EngineError } from "./types";
 import { exposureLimits, OPEN_LOTS_MAX, OPEN_LOTS_MIN, OPEN_TRADES_MAX, OPEN_TRADES_MIN, validOpenLots, validOpenTrades, type ExposureLimits } from "./exposure";
 import { STOP_OUT_MAX_PERCENT, STOP_OUT_MIN_PERCENT, validStopOut } from "./stop-out";
@@ -380,7 +380,8 @@ export class LocalVenue {
       if (!spec) return;
       const q = applySpread(raw, spec);
       this.quotes[q.symbol] = q;
-      days.update(q);
+      // A stray price sent while the market is closed must not start a new (weekend) day.
+      if (isMarketOpen(spec.hours, q.time)) days.update(q);
       this.quoteListeners.forEach(l => l(q));
     });
   }
@@ -391,10 +392,14 @@ export class LocalVenue {
   /**
    * Today's high, low, first and latest bid and yesterday's close per symbol
    * (src/engine/day-range.ts), from the prices this server received since its
-   * price feed was connected, for `/v1/status` `dayRanges`.
+   * price feed was connected, for `/v1/status` `dayRanges`. While a symbol's
+   * market is closed (weekend, holiday closure) its last trading day's range
+   * is kept, marked `final: true`.
    */
   dayRanges(symbols?: string[]): Record<string, DayRange> {
-    return this.days ? this.days.ranges(this.clock(), symbols) : {};
+    if (!this.days) return {};
+    const now = this.clock();
+    return this.days.ranges(now, symbols, symbol => !isMarketOpen(this.specs[symbol]?.hours, now));
   }
 
   /** Open/closed, reason and next change for every symbol (or the given ones), for `/v1/status`. */

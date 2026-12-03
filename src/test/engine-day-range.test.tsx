@@ -5,8 +5,8 @@ import type { Quote, RuleSet } from "@/engine/types";
 import { buildSpecs, LocalVenue, MemoryStore, StaticQuoteFeed } from "@/engine/venue";
 import { HttpGateway, LocalGatewayAdapter } from "@/engine/gateway";
 import { handleEngineRequest, type HostOptions } from "@/engine/host";
-import { DayRangeBook, dayChange, marketDayStart, nextMarketDayStart, parseDayRanges, withLivePrice, type DayRange } from "@/engine/day-range";
-import { pairDay, percentLabel, pipsLabel, daySentence } from "@/trade-access/day-range";
+import { DayRangeBook, dayChange, marketDayStart, MAX_FINAL_AGE_MS, nextMarketDayStart, parseDayRanges, withLivePrice, type DayRange } from "@/engine/day-range";
+import { dayHeading, pairDay, percentLabel, pipsLabel, daySentence, tradingDayName } from "@/trade-access/day-range";
 import { FOREX_PAIRS } from "@/trade-access/instruments";
 
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
@@ -213,5 +213,90 @@ describe("terminal: today's range and change", () => {
     render(<MemoryRouter initialEntries={["/trade/access"]}><Routes><Route path="/trade/access" element={<TradeAccess />} /></Routes></MemoryRouter>);
     await screen.findByTestId("quote-bar");
     expect(screen.queryByTestId("day-range")).toBeNull();
+  });
+});
+
+describe("weekend and holidays: the last trading day stays on show", () => {
+  // US winter: Friday's market day runs Thu 2026-11-05 22:00 UTC → Fri 2026-11-06 22:00 UTC; the week reopens Sun 2026-11-08 22:00 UTC.
+  const FRI_DAY = T("2026-11-05T22:00:00Z"), SAT = T("2026-11-07T12:00:00Z"), SUN_OPEN = T("2026-11-08T22:00:00Z");
+  const feedWeek = (push: (x: Quote) => void) => {
+    push(q("EURUSD", 1.0800, T("2026-11-05T21:59:00Z"))); // Thursday's close
+    push(q("EURUSD", 1.0810, T("2026-11-05T22:00:10Z")));
+    push(q("EURUSD", 1.0860, T("2026-11-06T13:30:00Z")));
+    push(q("EURUSD", 1.0780, T("2026-11-06T15:00:00Z")));
+    push(q("EURUSD", 1.0840, T("2026-11-06T21:59:30Z"))); // Friday's close
+  };
+
+  it("DayRangeBook keeps the finished day only while the market is closed, and never for long", () => {
+    const book = new DayRangeBook(T("2026-11-05T12:00:00Z"));
+    feedWeek(x => book.update(x));
+    const r = book.ranges(SAT, undefined, () => true).EURUSD;
+    expect(r).toMatchObject({ dayStart: FRI_DAY, high: 1.086, low: 1.078, last: 1.084, prevClose: 1.08, complete: true, final: true });
+    expect(book.ranges(SAT)).toEqual({}); // without market hours: nothing old is shown
+    expect(book.ranges(SAT, undefined, () => false)).toEqual({}); // market open: never yesterday's range
+    expect(book.ranges(FRI_DAY + MAX_FINAL_AGE_MS + 1, undefined, () => true)).toEqual({}); // too old
+    // The first price of the new day replaces it, with Friday's close as the reference.
+    book.update(q("EURUSD", 1.0850, SUN_OPEN + 5000));
+    const fresh = book.ranges(SUN_OPEN + 60_000, undefined, () => false).EURUSD;
+    expect(fresh.final).toBeUndefined();
+    expect(fresh).toMatchObject({ dayStart: SUN_OPEN, open: 1.085, prevClose: 1.084 });
+  });
+
+  it("the venue ignores stray prices while closed, publishes final ranges on /v1/status, and HttpGateway keeps the flag", async () => {
+    let now = T("2026-11-05T12:00:00Z");
+    const venue = new LocalVenue(specs, new MemoryStore(), async () => rules, { maxQuoteAgeMs: 60_000 }, () => now);
+    const feed = new StaticQuoteFeed(); venue.connect(feed);
+    feedWeek(x => feed.push(x));
+    now = SAT;
+    feed.push(q("EURUSD", 1.2000, SAT - 60_000)); // a provider's stray weekend price
+    const r = venue.dayRanges().EURUSD;
+    expect(r).toMatchObject({ final: true, high: 1.086, last: 1.084, dayStart: FRI_DAY });
+    const opts: HostOptions = { venue, verifyToken: async () => "u1", canAccess: async () => true, tradingEnabled: async () => false, status: () => ({ priceFeed: true, execution: true, message: "ok" }) };
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      const out = await handleEngineRequest({ method: init?.method ?? "GET", path: new URL(url).pathname, headers: (init?.headers ?? {}) as Record<string, string> }, opts);
+      return new Response(JSON.stringify(out.body), { status: out.status });
+    });
+    expect((await new HttpGateway("https://api.example.com", async () => "t", fetcher).status()).dayRanges?.EURUSD).toEqual(r);
+    // Reopened but no price yet: nothing shown; the first price starts the new day.
+    now = SUN_OPEN + 1000;
+    expect(venue.dayRanges()).toEqual({});
+    feed.push(q("EURUSD", 1.0850, SUN_OPEN + 500));
+    expect(venue.dayRanges().EURUSD).toMatchObject({ open: 1.085, prevClose: 1.084 });
+    expect(venue.dayRanges().EURUSD.final).toBeUndefined();
+  });
+
+  it("live prices never change a finished day; the parser and terminal label it", () => {
+    const fin: DayRange = { dayStart: FRI_DAY, open: 1.081, high: 1.086, low: 1.078, last: 1.084, highAt: T("2026-11-06T13:30:00Z"), lowAt: T("2026-11-06T15:00:00Z"), since: T("2026-11-05T22:00:10Z"), complete: true, prevClose: 1.08, final: true };
+    expect(withLivePrice(fin, { bid: 1.2, time: SAT })).toBe(fin);
+    expect(parseDayRanges({ EURUSD: fin, GBPUSD: { ...fin, final: "yes" } })).toEqual({ EURUSD: fin });
+    expect(tradingDayName(FRI_DAY)).toBe("Friday");
+    expect(tradingDayName(T("2026-07-16T21:00:00Z"))).toBe("Friday"); // summer: 21:00 UTC start
+    const d = pairDay({ connected: true, priceFeed: true, execution: true, message: "", dayRanges: { EURUSD: fin } }, EURUSD, { bid: 1.2, time: SAT })!;
+    expect(d).toMatchObject({ final: true, high: 1.086, rangePips: 80 });
+    expect(d.change).toMatchObject({ pips: 40 });
+    expect(dayHeading(d)).toBe("Last trading day · Friday");
+    expect(daySentence(EURUSD, d, true)).toContain("The market is closed.");
+    expect(daySentence(EURUSD, d, true)).toContain("last trading day (Friday, the whole day)");
+    const { prevClose: _p, ...noRef } = fin;
+    expect(daySentence(EURUSD, pairDay({ connected: true, priceFeed: true, execution: true, message: "", dayRanges: { EURUSD: noRef } }, EURUSD, null)!)).toContain("did not see the day before's last price");
+  });
+
+  it("terminal on Saturday: 'Last trading day · Friday' with Friday's change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(SAT);
+    let now = T("2026-11-05T12:00:00Z");
+    const venue = new LocalVenue(specs, new MemoryStore(), async () => rules, { maxQuoteAgeMs: 600_000 }, () => now);
+    const feed = new StaticQuoteFeed(); venue.connect(feed);
+    feedWeek(x => feed.push(x));
+    now = SAT;
+    const account = { accountId: "acc-1234567890", challengeId: "ch-1", orderId: "o1", platform: "FYNX Trade", status: "active", activationStatus: "active", currentPhase: 1, startingBalance: 10000, balance: 10000, equity: 10000, tradingEnabled: true, tradingHoldReason: "", rules: { profit_target_percent: "8", daily_loss_percent: "5", max_loss_percent: "10", min_trading_days: 1 } };
+    mocks.call.mockReset().mockImplementation(async (_n: string, d: { action: string }) => d.action === "list" ? { accounts: [account] } : account);
+    await venue.open(account.accountId);
+    render(<MemoryRouter initialEntries={["/trade/access"]}><Routes><Route path="/trade/access" element={<TradeAccess gateway={new LocalGatewayAdapter(venue)} />} /></Routes></MemoryRouter>);
+    const strip = await screen.findByTestId("day-range");
+    expect(strip).toHaveAttribute("data-final", "true");
+    expect(within(strip).getByTestId("day-heading")).toHaveTextContent("Last trading day · Friday · range 80.0 pips");
+    expect(within(strip).getByTestId("day-change")).toHaveTextContent("+40.0 pips · +0.37%");
+    expect(strip.getAttribute("title")).toContain("The market is closed.");
+    expect(await screen.findByTestId("watch-change-EURUSD")).toHaveAttribute("title", expect.stringContaining("Market closed"));
   });
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-03 20:30 UTC — [autopilot] FYNX Trade: last trading day's range over the weekend
+
+- In the FYNX Trade terminal, the range line under the SELL / BUY bar no longer disappears when the market closes for the weekend or a holiday. It now shows "Last trading day · Friday": that day's low, high, where the price closed in the range, the range in pips and how much the pair moved that day (pips and percent). Market Watch keeps the day's change too, and its tooltip says the market is closed.
+- The moment the market reopens and the first new price arrives, it switches back to "Today", with Friday's close as the reference for the new day's change.
+- Safer figures: if a price provider sends an odd price while the market is closed, it is ignored for the day's range, so a weekend "day" made of one stray price can never appear.
+- Nothing to set up: it works by itself once the trading engine and price feed are connected.
+- See it once the engine is connected: https://www.fynxfunded.com/trade/access
+
 ## 2026-11-28 10:25 UTC — [autopilot] FYNX Trade: today's high, low and change for every pair
 
 - In the FYNX Trade terminal, under the SELL / BUY price bar there is now a "Today" line: the day's lowest and highest price, a marker showing where the price is between them, how wide the day's range is in pips, and how much the pair has moved since yesterday's close (in pips and percent, green up / red down).
