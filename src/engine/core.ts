@@ -277,11 +277,11 @@ const scaleRisk = (r: EntryRisk, part: number, whole: number): EntryRisk | null 
   return amount > 0 ? { ...r, amount } : null;
 };
 
-function open(state: AccountState, ctx: EngineContext, req: { symbol: string; side: Side; lots: number; stopLoss?: number; takeProfit?: number; trailingPips?: number; partialTake?: PartialTakeProfit; clientId?: string }, price: number): Step {
+function open(state: AccountState, ctx: EngineContext, req: { symbol: string; side: Side; lots: number; stopLoss?: number; takeProfit?: number; trailingPips?: number; partialTake?: PartialTakeProfit; breakEven?: BreakEvenTrigger; clientId?: string }, price: number): Step {
   const s = spec(ctx, req.symbol);
   const fee = commission(s, req.lots);
   const risk = entryRiskFor(s, req.side, req.lots, price, req.stopLoss, req.takeProfit, state.balance, ctx.quotes);
-  const position: Position = { id: ctx.newId("pos"), symbol: req.symbol, side: req.side, lots: req.lots, entryPrice: price, openedAt: ctx.now, stopLoss: req.stopLoss, takeProfit: req.takeProfit, commission: fee, ...(req.trailingPips !== undefined ? { trailingStop: { pips: req.trailingPips } } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.clientId ? { clientId: req.clientId } : {}), ...(risk ? { entryRisk: risk } : {}) };
+  const position: Position = { id: ctx.newId("pos"), symbol: req.symbol, side: req.side, lots: req.lots, entryPrice: price, openedAt: ctx.now, stopLoss: req.stopLoss, takeProfit: req.takeProfit, commission: fee, ...(req.trailingPips !== undefined ? { trailingStop: { pips: req.trailingPips } } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.breakEven ? { breakEven: cleanBreakEven(req.breakEven) } : {}), ...(req.clientId ? { clientId: req.clientId } : {}), ...(risk ? { entryRisk: risk } : {}) };
   const day = tradingDayKey(ctx.now, ctx.rules.resetHourUtc);
   const next: AccountState = {
     ...state,
@@ -360,6 +360,7 @@ export function placeOrder(state: AccountState, req: OrderRequest, ctx: EngineCo
     }
     checkProtection(req.side, price, req.stopLoss, req.takeProfit);
     if (req.partialTake !== undefined) checkPartialTake(s, { side: req.side, entryPrice: price, lots: req.lots }, req.partialTake, closingPrice(req.side, q), req.takeProfit);
+    if (req.breakEven !== undefined) checkBreakEven(s, { side: req.side, entryPrice: price }, req.breakEven, closingPrice(req.side, q), req.stopLoss);
     assertNewOrderRisk(s, req.side, req.lots, price, req.stopLoss, state.balance, ctx);
     assertExposure(state, { positions: [...state.positions, { lots: req.lots }], orders: state.orders }, ctx.rules);
     return open(state, ctx, req, price);
@@ -370,8 +371,9 @@ export function placeOrder(state: AccountState, req: OrderRequest, ctx: EngineCo
   checkProtection(req.side, req.price, req.stopLoss, req.takeProfit);
   // A pending order is checked against its own price; the market reaches it only on the fill.
   if (req.partialTake !== undefined) checkPartialTake(s, { side: req.side, entryPrice: req.price, lots: req.lots }, req.partialTake, req.price, req.takeProfit);
+  if (req.breakEven !== undefined) checkBreakEven(s, { side: req.side, entryPrice: req.price }, req.breakEven, req.price, req.stopLoss);
   assertNewOrderRisk(s, req.side, req.lots, req.price, req.stopLoss, state.balance, ctx);
-  const order: PendingOrder = { id: ctx.newId("ord"), symbol: req.symbol, side: req.side, type: req.type, lots: req.lots, price: req.price, stopLoss: req.stopLoss, takeProfit: req.takeProfit, ...(req.trailingPips !== undefined ? { trailingPips: req.trailingPips } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.expiresAt !== undefined ? { expiresAt: req.expiresAt } : {}), ...(req.ocoWith !== undefined ? { ocoWith: req.ocoWith } : {}), createdAt: ctx.now, ...(req.clientId ? { clientId: req.clientId } : {}) };
+  const order: PendingOrder = { id: ctx.newId("ord"), symbol: req.symbol, side: req.side, type: req.type, lots: req.lots, price: req.price, stopLoss: req.stopLoss, takeProfit: req.takeProfit, ...(req.trailingPips !== undefined ? { trailingPips: req.trailingPips } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.breakEven ? { breakEven: cleanBreakEven(req.breakEven) } : {}), ...(req.expiresAt !== undefined ? { expiresAt: req.expiresAt } : {}), ...(req.ocoWith !== undefined ? { ocoWith: req.ocoWith } : {}), createdAt: ctx.now, ...(req.clientId ? { clientId: req.clientId } : {}) };
   const partner: PendingOrder | null = req.ocoWith === undefined ? null : { ...state.orders.find(o => o.id === req.ocoWith)!, ocoWith: order.id };
   assertExposure(state, { positions: state.positions, orders: [...state.orders.map(o => (partner && o.id === partner.id ? partner : o)), order] }, ctx.rules);
   if (!partner) return { state: { ...state, orders: [...state.orders, order], sequence: state.sequence + 1 }, events: [{ type: "order_placed", order }] };
@@ -657,6 +659,12 @@ export interface OrderChange {
    * leaving it out keeps it.
    */
   partialTake?: PartialTakeProfit | null;
+  /**
+   * Automatic break-even the position gets when the order fills (checked
+   * against the order price and stop loss); null removes it, leaving it out
+   * keeps it.
+   */
+  breakEven?: BreakEvenTrigger | null;
   /** Expiry time (ms since epoch); null makes the order good till cancelled, leaving it out keeps it. */
   expiresAt?: number | null;
   /**
@@ -699,10 +707,14 @@ export function modifyOrder(state: AccountState, orderId: string, change: OrderC
     try { checkPartialTake(s, { side: o.side, entryPrice: price, lots: o.lots }, partial, price, tp); }
     catch (e) { throw e instanceof EngineError ? new EngineError("bad_partial", `${e.message} Move or remove the order's partial take profit first.`) : e; }
   }
-  if (price === o.price && sl === o.stopLoss && tp === o.takeProfit && trail === o.trailingPips && expires === o.expiresAt && oco === o.ocoWith && samePartial(partial, o.partialTake)) return { state, events: [] };
+  const be = change.breakEven === null ? undefined : change.breakEven ?? o.breakEven;
+  // A new automatic break-even is checked against the (new) order price and stop loss. A kept one
+  // stays valid when they move: it counts from the entry, and a valid stop is always on the losing side.
+  if (change.breakEven) checkBreakEven(s, { side: o.side, entryPrice: price }, change.breakEven, price, sl);
+  if (price === o.price && sl === o.stopLoss && tp === o.takeProfit && trail === o.trailingPips && expires === o.expiresAt && oco === o.ocoWith && samePartial(partial, o.partialTake) && sameBreakEven(be, o.breakEven)) return { state, events: [] };
   if (price !== o.price || sl !== o.stopLoss) assertChangedRisk(s, o.side, o.lots, { entry: o.price, stopLoss: o.stopLoss }, { entry: price, stopLoss: sl }, state.balance, ctx, "order");
-  const { trailingPips: _oldTrail, expiresAt: _oldExpiry, ocoWith: _oldOco, partialTake: _oldPartial, ...rest } = o;
-  const next: PendingOrder = { ...rest, price, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingPips: trail } : {}), ...(partial ? { partialTake: cleanPartial(partial) } : {}), ...(expires !== undefined ? { expiresAt: expires } : {}), ...(oco !== undefined ? { ocoWith: oco } : {}) };
+  const { trailingPips: _oldTrail, expiresAt: _oldExpiry, ocoWith: _oldOco, partialTake: _oldPartial, breakEven: _oldBreakEven, ...rest } = o;
+  const next: PendingOrder = { ...rest, price, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingPips: trail } : {}), ...(partial ? { partialTake: cleanPartial(partial) } : {}), ...(be ? { breakEven: cleanBreakEven(be) } : {}), ...(expires !== undefined ? { expiresAt: expires } : {}), ...(oco !== undefined ? { ocoWith: oco } : {}) };
   let orders = state.orders.map(x => (x.id === o.id ? next : x));
   const partners: PendingOrder[] = [];
   if (oco !== o.ocoWith) {

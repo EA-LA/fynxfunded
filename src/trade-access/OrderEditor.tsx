@@ -3,7 +3,7 @@ import type { PendingOrder } from '@/engine/types';
 import type { Snapshot } from '@/engine/venue';
 import { findPair } from './instruments';
 import { editorRiskProblem, tradeRiskFromSnapshot } from './trade-risk';
-import { levelOutcome, openSidePrice, orderChange, parseLevel, parseTrailing, partialTakeErrors, pendingErrors, pipsAway, trailingPreview } from './protection';
+import { breakEvenChange, breakEvenErrors, breakEvenPreview, levelOutcome, openSidePrice, orderChange, parseBreakEven, parseLevel, parseTrailing, partialTakeErrors, pendingErrors, pipsAway, trailingPreview } from './protection';
 import type { EngineHandle } from './useEngine';
 import { closedSentence, type PairMarket } from './market-hours';
 import ExpiryPicker from './ExpiryPicker';
@@ -14,8 +14,8 @@ import { choiceFor, expiryAt, expiryValue, toLocalInput, type ExpiryChoice } fro
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(n);
 
 /**
- * Change the price, stop loss, take profit, trailing stop or expiry of a
- * pending order. Shows how far the order sits from the market, the dollar result at
+ * Change the price, stop loss, take profit, trailing stop, automatic
+ * break-even or expiry of a pending order. Shows how far the order sits from the market, the dollar result at
  * each level if the order fills at its price, and where a trailing stop would
  * start after the fill. The engine validates again on send.
  */
@@ -31,6 +31,8 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
   const [expiryText, setExpiryText] = useState(o.expiresAt === undefined ? '' : toLocalInput(o.expiresAt));
   const [ocoChoice, setOcoChoice] = useState(o.ocoWith ?? '');
   const [dropPartial, setDropPartial] = useState(false);
+  const [beText, setBe] = useState(o.breakEven ? String(o.breakEven.pips) : '');
+  const [beLockText, setBeLock] = useState(o.breakEven?.lockPips ? String(o.breakEven.lockPips) : '');
   const ocoValue = chosenLink(ocoChoice, snapshot.state.orders, o.id);
   const quote = snapshot.quotes[o.symbol];
   const market = quote ? openSidePrice(o.side, quote) : undefined;
@@ -57,6 +59,17 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
     const clash = partialTakeErrors(o.side, price, undefined, o.lots, tpValue, keptPartial, digits);
     if (clash.length) errors.push(...clash.map(e => `${e} Move the price or target, or remove the partial take profit.`));
   }
+  // Automatic break-even after the fill: a new or changed setting is checked like the engine does
+  // (against the order price and stop loss); a kept one stays valid (it counts from the entry).
+  const be = parseBreakEven(beText, beLockText);
+  const beDraft = be.ok ? be.value : null;
+  const beChange = be.ok ? breakEvenChange(o.breakEven, beDraft) : undefined;
+  if ('error' in be) errors.push(be.error);
+  else if (!fieldErrors.length && price !== null && pair) {
+    if (beChange) errors.push(...breakEvenErrors(pair, o.side, price, price, { pips: beChange.pips, lockPips: beChange.lockPips ?? 0 }, slValue));
+    if (beChange !== undefined) Object.assign(change, { breakEven: beChange });
+  }
+  const bePreview = pair && price !== null && beDraft && beDraft.lockPips < beDraft.pips ? breakEvenPreview(pair, o.side, price, beDraft) : null;
   // After the fill the position starts trailing once the price is the distance beyond the fill (about the order price).
   const trailStart = pair && price !== null && trailValue !== null ? trailingPreview(pair, o.side, price, undefined, trailValue, null).startsAt : null;
   const changed = Object.keys(change).length > 0;
@@ -76,7 +89,7 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
   const save = async () => {
     if (errors.length || !changed || price === null || closed) return;
     const ok = await engine.run(g => g.modifyOrder(snapshot.state.accountId, o.id, change));
-    if (ok) onDone(`${o.symbol} ${o.side} ${o.type} ${o.id}: price ${price.toFixed(digits)}, stop loss ${slValue === null ? 'none' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'none' : tpValue.toFixed(digits)}, ${expiryValueOrNull === null ? 'good till cancelled' : `expires ${expiryAt(expiryValueOrNull)}`}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${ocoValue ? `, linked with order ${ocoValue} (one cancels the other)` : o.ocoWith !== undefined ? `, no longer linked with order ${o.ocoWith}` : ''}${o.partialTake ? (dropPartial ? ', partial take profit removed' : `, partial take profit ${o.partialTake.lots.toFixed(2)} lots at ${o.partialTake.price.toFixed(digits)}`) : ''}.`);
+    if (ok) onDone(`${o.symbol} ${o.side} ${o.type} ${o.id}: price ${price.toFixed(digits)}, stop loss ${slValue === null ? 'none' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'none' : tpValue.toFixed(digits)}, ${expiryValueOrNull === null ? 'good till cancelled' : `expires ${expiryAt(expiryValueOrNull)}`}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${ocoValue ? `, linked with order ${ocoValue} (one cancels the other)` : o.ocoWith !== undefined ? `, no longer linked with order ${o.ocoWith}` : ''}${o.partialTake ? (dropPartial ? ', partial take profit removed' : `, partial take profit ${o.partialTake.lots.toFixed(2)} lots at ${o.partialTake.price.toFixed(digits)}`) : ''}${beDraft ? `, automatic break-even at +${beDraft.pips} pips${beDraft.lockPips ? ` locking ${beDraft.lockPips} pips` : ''}` : o.breakEven ? ', automatic break-even off' : ''}.`);
   };
 
   const input = 'mt-1 w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm';
@@ -113,6 +126,28 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
         {trailText && <button type="button" onClick={() => setTrail('')} className="rounded border px-2 py-0.5 hover:bg-secondary">Trailing off</button>}
       </div>
     </div>
+    <fieldset className="min-w-0 md:col-span-3 md:col-start-1" data-testid="order-break-even">
+      <legend className="text-muted-foreground">Automatic break-even after the fill</legend>
+      <div className="mt-1 grid grid-cols-2 gap-2 sm:max-w-sm">
+        <div className="min-w-0">
+          <label htmlFor={`${id}-be`} className="block text-muted-foreground">At profit (pips)</label>
+          <input id={`${id}-be`} inputMode="decimal" value={beText} onChange={e => setBe(e.target.value)} placeholder="Off" aria-describedby={`${id}-be-note`} className={input} />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${id}-bel`} className="block text-muted-foreground">Lock in (pips)</label>
+          <input id={`${id}-bel`} inputMode="decimal" value={beLockText} onChange={e => setBeLock(e.target.value)} placeholder="0" aria-describedby={`${id}-be-note`} className={input} />
+        </div>
+      </div>
+      <p id={`${id}-be-note`} className="mt-1 min-h-4 text-muted-foreground" data-testid="order-be-outcome">{beDraft && bePreview
+        ? <>When the order fills, the position gets an automatic break-even: once the {o.side === 'buy' ? 'bid' : 'ask'} reaches about <span className="font-mono text-foreground">{bePreview.triggerAt.toFixed(digits)}</span> ({beDraft.pips} pips in profit from {price!.toFixed(digits)}), the stop loss moves to about <span className="font-mono text-foreground">{bePreview.stopAt.toFixed(digits)}</span> ({beDraft.lockPips ? `entry + ${beDraft.lockPips} pips` : 'the entry'}){pair && beDraft.lockPips > 0 && <>, locking in about <span className="text-emerald-500">{money(levelOutcome(pair, o.side, o.lots, price!, bePreview.stopAt, snapshot.quotes).dollars ?? 0)}</span> before commission</>}. Counted from the real fill; it happens once.</>
+        : o.breakEven && be.ok && !beDraft
+          ? <>Saving switches off the automatic break-even (+{o.breakEven.pips} pips) set when you placed this order.</>
+          : 'Off. With a profit in pips, the trading server moves the stop loss to the entry once the filled trade gets there, even with this page closed.'}</p>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {[10, 20, 30].map(n => <button key={n} type="button" onClick={() => setBe(String(n))} className="rounded border px-2 py-0.5 hover:bg-secondary" aria-pressed={beDraft?.pips === n}>At +{n} pips</button>)}
+        {(beText || beLockText) && <button type="button" onClick={() => { setBe(''); setBeLock(''); }} className="rounded border px-2 py-0.5 hover:bg-secondary">Break-even off</button>}
+      </div>
+    </fieldset>
     {o.partialTake && <div className="md:col-span-3 md:col-start-1" data-testid="order-partial">
       <p className="text-muted-foreground">Partial take profit after the fill</p>
       <p className="mt-1 min-h-4" data-testid="order-partial-outcome">{dropPartial

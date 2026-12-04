@@ -127,8 +127,8 @@ describe("engine: automatic break-even", () => {
     expect((await patch({ breakEven: { pips: "10" } })).status).toBe(400);
     expect((await patch({ breakEven: { pips: 10, extra: 1 } })).status).toBe(400);
     expect((await patch({ breakEven: 10 })).status).toBe(400);
-    // Pending orders do not take it (positions only)
-    expect((await handleEngineRequest({ method: "PATCH", path: "/v1/accounts/acc_1/orders/x", headers: { authorization: "Bearer good" }, body: { breakEven: { pips: 10 } } }, opts)).status).toBe(400);
+    // Pending orders take it too (see engine-order-break-even.test.tsx): the body is accepted and an unknown order is not found
+    expect((await handleEngineRequest({ method: "PATCH", path: "/v1/accounts/acc_1/orders/x", headers: { authorization: "Bearer good" }, body: { breakEven: { pips: 10 } } }, opts)).status).toBe(404);
     // Timer step (snapshot) with a new price, nobody sending anything: the stop moves to the entry
     now += 1000; feed.push(q("EURUSD", 1.0811, 1.0812, now));
     const after = await venue.snapshot("acc_1");

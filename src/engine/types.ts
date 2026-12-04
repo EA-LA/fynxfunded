@@ -89,6 +89,16 @@ export interface OrderRequest {
    */
   partialTake?: PartialTakeProfit;
   /**
+   * Automatic break-even the position gets the moment it opens (market orders
+   * at once, pending orders when they fill): once the closing price is `pips`
+   * in profit the stop moves to the entry plus `lockPips`. Checked like
+   * `modifyPosition(..., { breakEven })` against the entry price (the fill for
+   * market orders, the order price for pending orders) and the order's stop
+   * loss. A pending order that fills at a better or worse price keeps the
+   * same distances from its real entry.
+   */
+  breakEven?: BreakEvenTrigger;
+  /**
    * Pending orders only: when the order is cancelled by the engine if it has
    * not filled (milliseconds since epoch, "good till date"). Missing = good
    * till cancelled. At least EXPIRY_MIN_MS ahead and at most EXPIRY_MAX_MS.
@@ -229,6 +239,8 @@ export interface PendingOrder {
   trailingPips?: number;
   /** Partial take profit the position gets when this order fills. See OrderRequest.partialTake. */
   partialTake?: PartialTakeProfit;
+  /** Automatic break-even the position gets when this order fills. See OrderRequest.breakEven. */
+  breakEven?: BreakEvenTrigger;
   /** Expiry time (ms since epoch); missing = good till cancelled. See OrderRequest.expiresAt. */
   expiresAt?: number;
   /** Id of the pending order this one is linked with ("one cancels the other"); both point at each other. */

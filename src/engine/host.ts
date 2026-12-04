@@ -92,7 +92,7 @@ const level = (v: unknown, name: string): number | null | undefined => (v === nu
 /** Strictly reads an order request body; unknown fields are refused so typos never pass silently. */
 export function parseOrderRequest(body: unknown, idempotencyKey?: string): OrderRequest {
   if (!isObject(body)) throw new EngineError("bad_request", "The order must be a JSON object.");
-  const allowed = new Set(["symbol", "side", "type", "lots", "price", "stopLoss", "takeProfit", "trailingPips", "partialTake", "expiresAt", "expectedPrice", "maxDeviationPips", "ocoWith", "clientId"]);
+  const allowed = new Set(["symbol", "side", "type", "lots", "price", "stopLoss", "takeProfit", "trailingPips", "partialTake", "breakEven", "expiresAt", "expectedPrice", "maxDeviationPips", "ocoWith", "clientId"]);
   const extra = Object.keys(body).filter(k => !allowed.has(k));
   if (extra.length) throw new EngineError("bad_request", `Unknown field: ${extra.join(", ")}.`);
   const { symbol, side, type, clientId } = body;
@@ -110,6 +110,7 @@ export function parseOrderRequest(body: unknown, idempotencyKey?: string): Order
   const trail = num(body.trailingPips, "trailingPips");
   if (trail !== undefined) req.trailingPips = trail;
   if (body.partialTake !== undefined) req.partialTake = parsePartialTake(body.partialTake);
+  if (body.breakEven !== undefined) req.breakEven = parseBreakEven(body.breakEven);
   const expires = num(body.expiresAt, "expiresAt");
   if (expires !== undefined) req.expiresAt = expires;
   const expected = num(body.expectedPrice, "expectedPrice"), deviation = num(body.maxDeviationPips, "maxDeviationPips");
@@ -309,7 +310,7 @@ export async function handleEngineRequest(req: HostRequest, opts: HostOptions): 
     }
     if (collection === "orders" && itemId && !action) {
       if (method === "DELETE") return ok(await opts.venue.cancel(accountId, itemId));
-      if (method === "PATCH") { const change = parseChange(req.body, ["price", "stopLoss", "takeProfit", "trailingPips", "partialTake", "expiresAt", "ocoWith"]); await needsTrading(); return ok(await opts.venue.modifyOrder(accountId, itemId, change)); }
+      if (method === "PATCH") { const change = parseChange(req.body, ["price", "stopLoss", "takeProfit", "trailingPips", "partialTake", "breakEven", "expiresAt", "ocoWith"]); await needsTrading(); return ok(await opts.venue.modifyOrder(accountId, itemId, change)); }
       return fail("method_not_allowed", "Use PATCH or DELETE.");
     }
     if (collection === "positions" && itemId && action === "close") {

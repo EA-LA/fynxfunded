@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 16:25 UTC — [autopilot] FYNX Trade: automatic break-even straight from the order ticket
+
+- New in the order ticket (More options → "Automatic break-even"): type how many pips in profit should move your stop loss to the entry, and optionally a few pips to lock in. Quick +10 / +20 buttons, and a live preview shows where it fires and where the stop goes for a buy and a sell, plus the dollars locked in.
+- Works on market orders (from the moment the trade opens) and on limit/stop orders (from the moment they fill, counted from the real fill price). The trading server does it by itself, even with the page closed.
+- Plain-word checks before sending: the lock must be smaller than the trigger, and it must fire before your take profit.
+- Pending orders show a "BE" tag, and the order editor can now set, change or switch off the automatic break-even of a waiting order.
+- See it at https://www.fynxfunded.com/trade/access (the ticket shows the preview now; sending opens once trading is connected).
+
 ## 2026-12-04 12:25 UTC — [autopilot] FYNX Trade: automatic break-even on open trades
 - In the terminal (https://www.fynxfunded.com/trade/access), the edit panel of an open trade has a new "Automatic break-even" section: type how many pips in profit should move the stop (or press "At +10 / +20 / +30 pips") and, if you like, how many pips to lock in.
 - Before saving it shows exactly what happens: the price that triggers it, where the stop loss goes and roughly how many dollars that locks in. Values that make no sense (the price is already there, the stop already protects more, a lock bigger than the trigger) are explained in plain words and nothing is sent.

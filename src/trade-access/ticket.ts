@@ -1,6 +1,7 @@
 import type { QuoteBook } from "@/engine/types";
 import { CONTRACT_SIZE, type ForexPair } from "./instruments";
 import { pipValuePerLot } from "./sizing";
+import { parseBreakEven } from "./protection";
 
 export interface AccountRules {
   profit_target_percent: string;
@@ -116,4 +117,21 @@ export function ticketPartialTake(side: "buy" | "sell", reference: number | null
   if (errors.length || reference === null || !Number.isFinite(reference) || reference <= 0 || draft.pips === null || draft.lots === null) return { value: null, errors };
   const price = Number((reference + (side === "buy" ? 1 : -1) * draft.pips * pipSize).toFixed(digits));
   return { value: { price, lots: draft.lots, ...(draft.breakEven ? { breakEven: true as const } : {}) }, errors };
+}
+
+/**
+ * Reads the ticket's automatic break-even (profit in pips that moves the stop,
+ * pips to lock in; both empty = off) with the engine's checks in plain words,
+ * plus one ticket check: it must fire before the take profit closes the trade.
+ * The trading server checks again against the real fill.
+ */
+export function ticketBreakEven(triggerText: string, lockText: string, tpPips: number | null): { value: { pips: number; lockPips?: number } | null; errors: string[] } {
+  const be = parseBreakEven(triggerText, lockText);
+  if ("error" in be) return { value: null, errors: [be.error] };
+  if (!be.value) return { value: null, errors: [] };
+  const { pips, lockPips } = be.value;
+  const errors: string[] = [];
+  if (lockPips >= pips) errors.push(`Pips to lock in must be less than the trigger (${pips} pips), or the stop would sit at or beyond the price that moves it.`);
+  if (tpPips !== null && pips >= tpPips) errors.push(`Automatic break-even must trigger before the take profit (${tpPips} pips), which closes the whole trade first.`);
+  return errors.length ? { value: null, errors } : { value: { pips, ...(lockPips ? { lockPips } : {}) }, errors };
 }

@@ -196,7 +196,7 @@ describe("terminal: partial take profit in the order ticket and the Orders tab",
     fireEvent.change(within(ticket).getByLabelText("Volume (lots)"), { target: { value: "1.00" } });
     fireEvent.change(within(ticket).getByLabelText("Take profit (pips)"), { target: { value: "60" } });
     const more = within(ticket).getByTestId("ticket-more");
-    expect(within(more).getByText(/trailing stop, partial take profit, price protection/)).toBeInTheDocument();
+    expect(within(more).getByText(/trailing stop, partial take profit, break-even, price protection/)).toBeInTheDocument();
     fireEvent.click(within(more).getByText(/More options/));
     const partial = within(ticket).getByTestId("ticket-partial");
     expect(within(partial).getByTestId("ticket-partial-help")).toHaveTextContent("Off. With pips and lots");
