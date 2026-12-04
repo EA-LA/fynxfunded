@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 00:25 UTC — [autopilot] FYNX Trade: partial take profit (close part of a trade at a first target)
+- In the terminal (https://www.fynxfunded.com/trade/access), the edit panel of an open trade has a new "Partial take profit" section: type a price and how many lots to close there (or press "Half" and "Halfway to target"), and tick "Then stop to break-even".
+- Before saving it shows exactly what happens: how much that part makes in dollars and pips, how many lots stay open, and that the stop of the rest moves to the entry price. Wrong levels (not in profit, already reached, past the take profit, the whole volume) are explained in plain words and nothing is sent.
+- The trading server does it on its own when the price gets there, even with the page closed: it closes that part, moves the stop to break-even if asked, and lets the rest run to the take profit. The Positions table shows a "part 0.50 @ 1.08305" tag.
+- The closed part shows as "Partial take profit" in History, the downloadable statement, the dashboard Trades page, the account Journal and the email notice.
+- Ready for switch-on: part of the trading server's connection contract (documented in docs/ENGINE-READINESS.md) and fully tested; nothing trades until the owner connects the server and enables trading.
+
 ## 2026-12-03 20:30 UTC — [autopilot] FYNX Trade: last trading day's range over the weekend
 
 - In the FYNX Trade terminal, the range line under the SELL / BUY bar no longer disappears when the market closes for the weekend or a holiday. It now shows "Last trading day · Friday": that day's low, high, where the price closed in the range, the range in pips and how much the pair moved that day (pips and percent). Market Watch keeps the day's change too, and its tooltip says the market is closed.

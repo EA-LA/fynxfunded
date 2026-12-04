@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import type {
-  AccountMetrics, AccountState, AlertRequest, CloseReason, DayClose, DayLow, Deal, EngineEvent, EntryRisk, ExpiredOrder, InstrumentSpec, OcoCancelledOrder, OrderRequest, PendingOrder, Position, NearLimitWarning, NoticeChange, NoticeKind, NoticePrefs, PriceAlert, Quote, QuoteBook, RuleSet, Side, TargetReport, TriggeredAlert,
+  AccountMetrics, AccountState, AlertRequest, CloseReason, DayClose, DayLow, Deal, EngineEvent, EntryRisk, ExpiredOrder, InstrumentSpec, OcoCancelledOrder, OrderRequest, PartialTakeProfit, PendingOrder, Position, NearLimitWarning, NoticeChange, NoticeKind, NoticePrefs, PriceAlert, Quote, QuoteBook, RuleSet, Side, TargetReport, TriggeredAlert,
 } from "./types";
 import { EngineError } from "./types";
 import { formatUtc, isMarketOpen, marketState } from "./hours";
@@ -390,8 +390,15 @@ function closeAt(state: AccountState, ctx: Pick<EngineContext, "specs" | "quotes
   // The lots left keep the rest of the entry risk (or lose it if nothing meaningful is left).
   const rest = p.entryRisk && remaining > 0 ? scaleRisk(p.entryRisk, remaining, p.lots) : null;
   const keptRisk = { entryRisk: rest ?? undefined };
-  const positions = remaining > 0 ? state.positions.map(x => (x.id === p.id ? { ...x, lots: remaining, commission: cash(new Decimal(x.commission).minus(openFee)), ...(x.swap ? { swap: cash(new Decimal(x.swap).minus(swap)) } : {}), ...keptRisk } : x)) : state.positions.filter(x => x.id !== p.id);
+  const positions = remaining > 0 ? state.positions.map(x => (x.id === p.id ? { ...withoutPartialAbove(x, remaining), lots: remaining, commission: cash(new Decimal(x.commission).minus(openFee)), ...(x.swap ? { swap: cash(new Decimal(x.swap).minus(swap)) } : {}), ...keptRisk } : x)) : state.positions.filter(x => x.id !== p.id);
   return { state: { ...state, balance: cash(new Decimal(state.balance).plus(gross).minus(fee).plus(swap)), positions, history: [...state.history, deal], sequence: state.sequence + 1 }, events: [{ type: "position_closed", deal }] };
+}
+
+/** The position without its partial take profit when that would close `remaining` lots or more (nothing would be left open). */
+function withoutPartialAbove(p: Position, remaining: number): Position {
+  if (!p.partialTake || p.partialTake.lots < remaining) return p;
+  const { partialTake: _gone, ...rest } = p;
+  return rest;
 }
 
 /** Closes all or part of a position at the current market price. */
@@ -465,7 +472,36 @@ export interface PositionChange {
   takeProfit?: number | null;
   /** Trailing stop distance in pips; null switches the trailing stop off. */
   trailingPips?: number | null;
+  /** Partial take profit (level, lots to close, optional break-even); null removes it. */
+  partialTake?: PartialTakeProfit | null;
 }
+
+/**
+ * Checks a partial take profit for a position: a valid price beyond the entry
+ * in profit, not yet reached by the closing price, before the take profit
+ * (when there is one), and a volume on the lot step that leaves lots open.
+ */
+export function checkPartialTake(s: InstrumentSpec, p: Pick<Position, "side" | "entryPrice" | "lots">, pt: PartialTakeProfit, closing: number, takeProfit: number | undefined) {
+  if (typeof pt !== "object" || pt === null) throw new EngineError("bad_partial", "Partial take profit needs a price and a volume.");
+  checkPrice(s, pt.price, "Partial take profit");
+  if (pt.price === undefined) throw new EngineError("bad_partial", "Partial take profit needs a price.");
+  const most = new Decimal(p.lots).minus(s.lotStep).toNumber();
+  if (!Number.isFinite(pt.lots) || pt.lots < s.lotStep || pt.lots >= p.lots || !new Decimal(pt.lots).div(s.lotStep).isInteger()) {
+    throw new EngineError("bad_partial", p.lots <= s.lotStep ? `A ${p.lots}-lot position cannot be split: use the take profit.` : `Partial take profit closes between ${s.lotStep} and ${most} lots in steps of ${s.lotStep}; to close it all, use the take profit.`);
+  }
+  if (pt.breakEven !== undefined && typeof pt.breakEven !== "boolean") throw new EngineError("bad_partial", "breakEven must be true or false.");
+  const buy = p.side === "buy";
+  const beyond = (a: number, b: number) => (buy ? a > b : a < b);
+  const word = buy ? "above" : "below";
+  if (!beyond(pt.price, p.entryPrice)) throw new EngineError("bad_partial", `Partial take profit must be ${word} the entry price ${p.entryPrice} (in profit).`);
+  if (!beyond(pt.price, closing)) throw new EngineError("bad_partial", `Partial take profit must be ${word} the current ${buy ? "bid" : "ask"} ${closing}, or it would close part of the position straight away.`);
+  if (takeProfit !== undefined && !beyond(takeProfit, pt.price)) throw new EngineError("bad_partial", `Partial take profit must be before the take profit ${takeProfit}, which closes everything.`);
+}
+
+const samePartial = (a?: PartialTakeProfit, b?: PartialTakeProfit) => (!a && !b) || (!!a && !!b && a.price === b.price && a.lots === b.lots && !!a.breakEven === !!b.breakEven);
+
+/** Whether the closing price has reached a partial take profit level. */
+export const partialTakeHit = (side: Side, pt: Pick<PartialTakeProfit, "price">, closing: number) => (side === "buy" ? closing >= pt.price : closing <= pt.price);
 
 function checkTrailing(pips: number | undefined) {
   if (pips === undefined) return;
@@ -505,13 +541,18 @@ export function modifyPosition(state: AccountState, positionId: string, protecti
   const sl = protection.stopLoss === null ? undefined : protection.stopLoss ?? p.stopLoss;
   const tp = protection.takeProfit === null ? undefined : protection.takeProfit ?? p.takeProfit;
   const trail = protection.trailingPips === null ? undefined : protection.trailingPips ?? p.trailingStop?.pips;
+  const partial = protection.partialTake === null ? undefined : protection.partialTake ?? p.partialTake;
   checkPrice(s, sl, "Stop loss"); checkPrice(s, tp, "Take profit"); checkTrailing(trail);
-  checkProtection(p.side, closingPrice(p.side, executableQuote(ctx, p.symbol)), sl, tp);
-  if (sl === p.stopLoss && tp === p.takeProfit && trail === p.trailingStop?.pips) return { state, events: [] };
+  const closing = closingPrice(p.side, executableQuote(ctx, p.symbol));
+  checkProtection(p.side, closing, sl, tp);
+  // A new partial take profit is fully checked; a kept one only has to stay before a moved take profit.
+  if (protection.partialTake) checkPartialTake(s, p, protection.partialTake, closing, tp);
+  else if (partial && tp !== undefined && tp !== p.takeProfit && (p.side === "buy" ? tp <= partial.price : tp >= partial.price)) throw new EngineError("bad_partial", `Take profit must be beyond the partial take profit ${partial.price}; move or remove the partial take profit first.`);
+  if (sl === p.stopLoss && tp === p.takeProfit && trail === p.trailingStop?.pips && samePartial(partial, p.partialTake)) return { state, events: [] };
   if (sl !== p.stopLoss) assertChangedRisk(s, p.side, p.lots, { entry: p.entryPrice, stopLoss: p.stopLoss }, { entry: p.entryPrice, stopLoss: sl }, state.balance, ctx, "trade");
   const next = (x: Position): Position => {
-    const { trailingStop: _old, ...rest } = x;
-    return { ...rest, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingStop: { pips: trail } } : {}) };
+    const { trailingStop: _old, partialTake: _oldPartial, ...rest } = x;
+    return { ...rest, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingStop: { pips: trail } } : {}), ...(partial ? { partialTake: { price: partial.price, lots: partial.lots, ...(partial.breakEven ? { breakEven: true } : {}) } } : {}) };
   };
   return { state: { ...state, positions: state.positions.map(x => (x.id === p.id ? next(x) : x)), sequence: state.sequence + 1 }, events: [{ type: "position_modified", positionId }] };
 }
@@ -806,6 +847,19 @@ export function tick(state: AccountState, ctx: EngineContext): Step {
     // No weekend holding: from the cutoff the position closes at the market,
     // on a fresh price (with no fresh price it is tried again every step).
     else if (weekendFlat(p.symbol, ctx)) apply(closeAt(current, ctx, p.id, p.lots, price, "weekend_close"));
+    // Partial take profit: close that part at the market price (a gap fills
+    // beyond the level, like a take profit), keep the rest, optionally with
+    // the stop moved to the entry price.
+    else if (p.partialTake && partialTakeHit(p.side, p.partialTake, price)) {
+      const pt = p.partialTake;
+      apply(closeAt(current, ctx, p.id, pt.lots, price, "partial_take_profit"));
+      const left = current.positions.find(x => x.id === p.id);
+      if (!left) continue;
+      const { partialTake: _done, ...rest } = left;
+      const moveStop = !!pt.breakEven && (left.stopLoss === undefined || (p.side === "buy" ? left.stopLoss < left.entryPrice : left.stopLoss > left.entryPrice));
+      current = { ...current, positions: current.positions.map(x => (x.id === p.id ? { ...rest, ...(moveStop ? { stopLoss: left.entryPrice } : {}) } : x)), sequence: current.sequence + 1 };
+      if (moveStop) events.push({ type: "stop_to_break_even", positionId: p.id, stopLoss: left.entryPrice, ...(left.stopLoss !== undefined ? { previousStopLoss: left.stopLoss } : {}) });
+    }
   }
 
   // Trailing stops follow the price that was just checked; a trailed stop is

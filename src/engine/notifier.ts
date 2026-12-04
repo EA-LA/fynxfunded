@@ -93,10 +93,10 @@ export function noticesFor(accountId: string, events: EngineEvent[], at: number,
       }
       case "position_closed": {
         const d = e.deal;
-        if (d.reason !== "stop_loss" && d.reason !== "take_profit") break;
-        const what = d.reason === "stop_loss" ? "Stop loss" : "Take profit";
+        if (d.reason !== "stop_loss" && d.reason !== "take_profit" && d.reason !== "partial_take_profit") break;
+        const what = d.reason === "stop_loss" ? "Stop loss" : d.reason === "take_profit" ? "Take profit" : "Partial take profit";
         add("stop", d.id, `${what} hit: ${d.symbol} ${signed(d.netProfit)}`,
-          `${what} closed your ${d.side} ${d.lots.toFixed(2)} lots ${d.symbol} at ${px(d.symbol, d.exitPrice)} (${utc(d.closedAt)}).\nOpened at ${px(d.symbol, d.entryPrice)}. Result after commission and swap: ${signed(d.netProfit)}.`);
+          `${what} closed your ${d.side} ${d.lots.toFixed(2)} lots ${d.symbol} at ${px(d.symbol, d.exitPrice)} (${utc(d.closedAt)}).\nOpened at ${px(d.symbol, d.entryPrice)}. Result after commission and swap: ${signed(d.netProfit)}.${d.reason === "partial_take_profit" ? "\nThe rest of the position stays open." : ""}`);
         break;
       }
       case "account_breached": {

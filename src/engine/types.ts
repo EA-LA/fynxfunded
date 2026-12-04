@@ -8,7 +8,7 @@ import type { TradingHours } from "./hours";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
-export type CloseReason = "manual" | "stop_loss" | "take_profit" | "daily_loss_limit" | "maximum_loss_limit" | "target_reached" | "weekend_close" | "stop_out";
+export type CloseReason = "manual" | "stop_loss" | "take_profit" | "daily_loss_limit" | "maximum_loss_limit" | "target_reached" | "weekend_close" | "stop_out" | "partial_take_profit";
 
 import type { SpreadRule } from "./spread";
 import type { JournalEntry } from "./journal";
@@ -130,6 +130,31 @@ export interface Position {
    * follows the price at that distance and never moves back. Missing = off.
    */
   trailingStop?: TrailingStop;
+  /**
+   * Partial take profit ("scale out"): when the closing price reaches
+   * `price`, the engine closes `lots` of this position (reason
+   * `partial_take_profit`) and keeps the rest open. Missing = off.
+   */
+  partialTake?: PartialTakeProfit;
+}
+
+/**
+ * Partial take profit of an open position. The level sits beyond the entry in
+ * profit and, when the position has a take profit, before it (so the full
+ * target closes what is left). It fires once, on the first fresh, tradable
+ * closing price at or beyond the level (a gap fills at that price, like a
+ * take profit), on the server's timer step, so it works with the terminal
+ * closed. With `breakEven`, the stop loss of the lots left moves to the entry
+ * price at the same step (only if that improves it). A manual partial close
+ * that leaves `lots` or fewer open removes it.
+ */
+export interface PartialTakeProfit {
+  /** Level the closing price (bid for buys, ask for sells) must reach. */
+  price: number;
+  /** Lots closed there: on the lot step and less than the position's lots. */
+  lots: number;
+  /** Move the stop loss of the rest to the entry price once it fires. */
+  breakEven?: boolean;
 }
 
 /**
@@ -563,6 +588,8 @@ export type EngineEvent =
   | { type: "order_expired"; order: ExpiredOrder }
   | { type: "position_modified"; positionId: string }
   | { type: "stop_trailed"; positionId: string; stopLoss: number; previousStopLoss?: number }
+  /** Partial take profit fired with `breakEven`: the stop loss of the lots left moved to the entry price. */
+  | { type: "stop_to_break_even"; positionId: string; stopLoss: number; previousStopLoss?: number }
   | { type: "position_closed"; deal: Deal }
   | { type: "account_breached"; reason: CloseReason }
   | { type: "target_reached" }

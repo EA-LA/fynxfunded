@@ -67,14 +67,16 @@ const REASONS: Record<CloseReason, string> = {
   target_reached: "profit target reached",
   weekend_close: "closed before the market's weekend close (account rule)",
   stop_out: "margin stop out",
+  partial_take_profit: "partial take profit hit",
 };
 export const closeReasonText = (r: CloseReason) => REASONS[r] ?? r;
 
-function levels(o: { stopLoss?: number; takeProfit?: number; trailingPips?: number; expiresAt?: number; ocoWith?: string }, symbol: string, d: Digits, withNone = false): string {
+function levels(o: { stopLoss?: number; takeProfit?: number; trailingPips?: number; expiresAt?: number; ocoWith?: string; partialTake?: Position["partialTake"] }, symbol: string, d: Digits, withNone = false): string {
   const p = (n: number) => n.toFixed(d(symbol));
   const parts: string[] = [];
   if (o.stopLoss !== undefined) parts.push(`SL ${p(o.stopLoss)}`); else if (withNone) parts.push("no SL");
   if (o.takeProfit !== undefined) parts.push(`TP ${p(o.takeProfit)}`); else if (withNone) parts.push("no TP");
+  if (o.partialTake) parts.push(`partial TP ${p(o.partialTake.price)} for ${lots(o.partialTake.lots)}${o.partialTake.breakEven ? " then stop to break-even" : ""}`);
   if (o.trailingPips !== undefined) parts.push(`trailing ${o.trailingPips} pips`);
   if (o.expiresAt !== undefined) parts.push(`expires ${utc(o.expiresAt)}`);
   if (o.ocoWith) parts.push(`linked (OCO) with #${o.ocoWith}`);
@@ -131,6 +133,11 @@ export function journalFor(events: EngineEvent[], before: AccountState, after: A
         const p = findPosition(e.positionId);
         const text = `Trailing stop moved the stop loss of #${e.positionId}${p ? ` ${positionName(p)}` : ""} to ${e.stopLoss.toFixed(digits(p?.symbol ?? ""))}.`;
         push("change", text, p?.symbol, e.positionId);
+        break;
+      }
+      case "stop_to_break_even": {
+        const p = findPosition(e.positionId);
+        push("change", `Partial take profit moved the stop loss of #${e.positionId}${p ? ` ${positionName(p)}` : ""} to break-even ${e.stopLoss.toFixed(digits(p?.symbol ?? ""))}.`, p?.symbol, e.positionId);
         break;
       }
       case "position_closed": {

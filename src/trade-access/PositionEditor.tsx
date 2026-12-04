@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Position } from '@/engine/types';
 import type { Snapshot } from '@/engine/venue';
 import { findPair } from './instruments';
-import { closeSidePrice, levelErrors, levelOutcome, parseCloseLots, parseLevel, parseTrailing, protectionChange, trailingPreview } from './protection';
+import { closeSidePrice, levelErrors, levelOutcome, parseCloseLots, parseLevel, parseTrailing, partialTakeChange, partialTakeErrors, protectionChange, trailingPreview, type PartialTakeDraft } from './protection';
 import type { EngineHandle } from './useEngine';
 import { closedSentence, type PairMarket } from './market-hours';
 import { editorRiskProblem, tradeRiskFromSnapshot } from './trade-risk';
@@ -14,7 +14,9 @@ const signedPips = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pips`;
 /**
  * Change the stop loss / take profit of an open position, or close part of it.
  * Shows the dollar result at each level and how a stop compares with the room
- * left before the account's loss limit, and switch a trailing stop on or off.
+ * left before the account's loss limit, switch a trailing stop on or off, and
+ * set a partial take profit (close part at a first level, optionally moving
+ * the stop of the rest to break-even).
  * The engine validates again on send.
  */
 export default function PositionEditor({ position: p, snapshot, engine, onDone, hours, now = Date.now() }: { position: Position; snapshot: Snapshot; engine: EngineHandle; onDone: (message: string) => void; hours?: PairMarket; now?: number }) {
@@ -24,6 +26,9 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
   const [slText, setSl] = useState(p.stopLoss === undefined ? '' : p.stopLoss.toFixed(digits));
   const [tpText, setTp] = useState(p.takeProfit === undefined ? '' : p.takeProfit.toFixed(digits));
   const [trailText, setTrail] = useState(p.trailingStop ? String(p.trailingStop.pips) : '');
+  const [partPriceText, setPartPrice] = useState(p.partialTake ? p.partialTake.price.toFixed(digits) : '');
+  const [partLotsText, setPartLots] = useState(p.partialTake ? p.partialTake.lots.toFixed(2) : '');
+  const [partBreakEven, setPartBreakEven] = useState(p.partialTake ? !!p.partialTake.breakEven : true);
   const [closeText, setCloseText] = useState('');
   const [closeError, setCloseError] = useState('');
   const quote = snapshot.quotes[p.symbol];
@@ -32,14 +37,26 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
   const slValue = sl.ok ? sl.value : null, tpValue = tp.ok ? tp.value : null;
   const trail = parseTrailing(trailText);
   const trailValue = trail.ok ? trail.value : null;
-  const errors = [...('error' in sl ? [sl.error] : []), ...('error' in tp ? [tp.error] : []), ...('error' in trail ? [trail.error] : []), ...(sl.ok && tp.ok ? levelErrors(p.side, closing, slValue, tpValue, digits) : [])];
-  const change: { stopLoss?: number | null; takeProfit?: number | null; trailingPips?: number | null } = sl.ok && tp.ok && trail.ok ? protectionChange(p, { stopLoss: slValue, takeProfit: tpValue }) : {};
+  // Partial take profit: empty price and volume = none.
+  const partPrice = parseLevel(partPriceText, digits, 'Partial take profit');
+  const partLotsRaw = partLotsText.trim().replace(',', '.');
+  const partLots = partLotsRaw ? Number(partLotsRaw) : null;
+  const partEmpty = partPrice.ok && partPrice.value === null && partLots === null;
+  const partDraft: PartialTakeDraft | null = !partEmpty && partPrice.ok && partPrice.value !== null && partLots !== null && Number.isFinite(partLots) ? { price: partPrice.value, lots: Math.round(partLots * 100) / 100, breakEven: partBreakEven } : null;
+  const partChange = partEmpty ? partialTakeChange(p.partialTake, null) : partDraft ? partialTakeChange(p.partialTake, partDraft) : undefined;
+  const partErrors = partEmpty ? [] : 'error' in partPrice ? [partPrice.error] : !partDraft ? ['Partial take profit: type both the price and the volume to close (e.g. 0.50), or clear both.'] : tp.ok ? partialTakeErrors(p.side, p.entryPrice, partChange !== undefined ? closing : undefined, p.lots, tpValue, partDraft, digits) : [];
+  const errors = [...('error' in sl ? [sl.error] : []), ...('error' in tp ? [tp.error] : []), ...('error' in trail ? [trail.error] : []), ...(sl.ok && tp.ok ? levelErrors(p.side, closing, slValue, tpValue, digits) : []), ...partErrors];
+  const change: { stopLoss?: number | null; takeProfit?: number | null; trailingPips?: number | null; partialTake?: PartialTakeDraft | null } = sl.ok && tp.ok && trail.ok ? protectionChange(p, { stopLoss: slValue, takeProfit: tpValue }) : {};
   if (sl.ok && tp.ok && trail.ok && (p.trailingStop?.pips ?? null) !== trailValue) change.trailingPips = trailValue;
+  if (sl.ok && tp.ok && trail.ok && partChange !== undefined) change.partialTake = partChange;
   const preview = pair && trailValue !== null ? trailingPreview(pair, p.side, p.entryPrice, closing, trailValue, slValue) : null;
   const changed = Object.keys(change).length > 0;
 
   const outcome = (level: number | null) => (pair && level !== null ? levelOutcome(pair, p.side, p.lots, p.entryPrice, level, snapshot.quotes) : null);
   const atStop = outcome(slValue), atTarget = outcome(tpValue);
+  const atPartial = partDraft && pair ? levelOutcome(pair, p.side, partDraft.lots, p.entryPrice, partDraft.price, snapshot.quotes) : null;
+  const restLots = partDraft ? Math.round((p.lots - partDraft.lots) * 100) / 100 : null;
+  const halfLots = Math.floor((p.lots / 2) * 100) / 100;
   // Optional "stop loss required" / "maximum risk per trade" (the server checks again with its exact prices).
   const riskRule = tradeRiskFromSnapshot(snapshot);
   const lossAt = (o: ReturnType<typeof outcome>) => (o && o.dollars !== null ? Math.max(0, -o.dollars) : null);
@@ -66,7 +83,8 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
   const save = async () => {
     if (errors.length || !changed || closed) return;
     const ok = await engine.run(g => g.modifyPosition(snapshot.state.accountId, p.id, change));
-    if (ok) onDone(`${p.symbol} ${p.id}: stop loss ${slValue === null ? 'removed' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'removed' : tpValue.toFixed(digits)}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}.`);
+    const partText = partDraft ? `, partial take profit ${partDraft.lots.toFixed(2)} lots at ${partDraft.price.toFixed(digits)}${partDraft.breakEven ? ' then stop to break-even' : ''}` : partEmpty && p.partialTake ? ', partial take profit removed' : '';
+    if (ok) onDone(`${p.symbol} ${p.id}: stop loss ${slValue === null ? 'removed' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'removed' : tpValue.toFixed(digits)}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${partText}.`);
   };
   const closePart = async () => {
     if (closed) return;
@@ -107,6 +125,28 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
         {trailText && <button type="button" onClick={() => setTrail('')} className="rounded border px-2 py-0.5 hover:bg-secondary">Trailing off</button>}
       </div>
     </div>
+    <fieldset className="min-w-0 md:col-span-2" data-testid="partial-take">
+      <legend className="text-muted-foreground">Partial take profit (close part at a first target)</legend>
+      <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+        <div className="min-w-0">
+          <label htmlFor={`${id}-ptp`} className="sr-only">Partial take profit price</label>
+          <input id={`${id}-ptp`} inputMode="decimal" value={partPriceText} onChange={e => setPartPrice(e.target.value)} placeholder="Price" aria-describedby={`${id}-ptp-note`} className={input} />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${id}-ptl`} className="sr-only">Lots to close at the partial take profit</label>
+          <input id={`${id}-ptl`} inputMode="decimal" value={partLotsText} onChange={e => setPartLots(e.target.value)} placeholder="Lots" aria-describedby={`${id}-ptp-note`} className={input} />
+        </div>
+        <label className="col-span-2 mt-1 flex items-center gap-1.5 sm:col-span-1"><input type="checkbox" checked={partBreakEven} onChange={e => setPartBreakEven(e.target.checked)} /> Then stop to break-even</label>
+      </div>
+      <p id={`${id}-ptp-note`} className="mt-1 min-h-4 text-muted-foreground" data-testid="partial-outcome">{partDraft && atPartial && restLots !== null && restLots > 0
+        ? <>When the {p.side === 'buy' ? 'bid' : 'ask'} reaches <span className="font-mono text-foreground">{partDraft.price.toFixed(digits)}</span>: closes {partDraft.lots.toFixed(2)} lots for <span className={atPartial.dollars !== null && atPartial.dollars < 0 ? 'text-red-500' : 'text-emerald-500'}>{atPartial.dollars === null ? '—' : money(atPartial.dollars)}</span> ({signedPips(atPartial.pips)}) before commission; {restLots.toFixed(2)} lots stay open{partDraft.breakEven ? <> with the stop loss moved to the entry <span className="font-mono text-foreground">{p.entryPrice.toFixed(digits)}</span></> : ''}{tpValue !== null ? <> and run to the take profit {tpValue.toFixed(digits)}</> : ''}.</>
+        : p.lots <= 0.01 ? 'A 0.01-lot position cannot be split.' : 'Off. With a price and a volume, the trading server closes that part when the price gets there, even with this page closed.'}</p>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {p.lots > 0.01 && <button type="button" onClick={() => setPartLots(halfLots.toFixed(2))} className="rounded border px-2 py-0.5 hover:bg-secondary">Half ({halfLots.toFixed(2)} lots)</button>}
+        {pair && tpValue !== null && <button type="button" onClick={() => { const mid = (p.entryPrice + tpValue) / 2; const step = 10 ** -digits; setPartPrice((Math.round(mid / step) * step).toFixed(digits)); }} className="rounded border px-2 py-0.5 hover:bg-secondary">Halfway to target</button>}
+        {(partPriceText || partLotsText) && <button type="button" onClick={() => { setPartPrice(''); setPartLots(''); }} className="rounded border px-2 py-0.5 hover:bg-secondary">Remove partial</button>}
+      </div>
+    </fieldset>
     <div className="flex flex-col gap-2 md:col-start-3 md:row-start-1 md:row-span-2 md:w-48">
       <button type="submit" disabled={engine.busy || closed || !changed || errors.length > 0} className="rounded-md bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">Save levels</button>
       <div className="flex gap-1">
@@ -132,7 +172,7 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
       </div>
     </div>}
     <div className="space-y-1 md:col-span-3" aria-live="polite">
-      {closed && hours && <p data-testid="editor-market-closed" role="note" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-foreground">{closedSentence(p.symbol, hours, now)} You can prepare new levels now; saving and closing unlock when the market opens. Until then this position keeps its current stop loss, take profit and trailing stop.</p>}
+      {closed && hours && <p data-testid="editor-market-closed" role="note" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-foreground">{closedSentence(p.symbol, hours, now)} You can prepare new levels now; saving and closing unlock when the market opens. Until then this position keeps its current stop loss, take profit, trailing stop and partial take profit.</p>}
       <p className="text-muted-foreground">Current {p.side === 'buy' ? 'bid' : 'ask'} (closing price): <span className="font-mono">{closing === undefined ? 'no price' : closing.toFixed(digits)}</span> · entry <span className="font-mono">{p.entryPrice.toFixed(digits)}</span> · {p.lots.toFixed(2)} lots</p>
       {roomKnown && moreLoss !== null && moreLoss > 0 && <p data-testid="stop-vs-room" className={moreLoss > room ? 'text-red-500' : 'text-muted-foreground'}>From here the stop would cost up to {money(moreLoss)} more; room before the loss limit is {money(room)}.{moreLoss > room ? ' This stop is beyond the loss limit: the account would be stopped out first.' : ''}</p>}
       {errors.map(e => <p key={e} role="alert" className="text-red-500">{e}</p>)}

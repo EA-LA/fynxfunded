@@ -27,6 +27,7 @@ export const CLOSE_REASON_LABELS: Record<string, string> = {
   daily_loss_limit: "Daily loss limit", maximum_loss_limit: "Maximum loss limit", target_reached: "Target reached",
   weekend_close: "Closed before the weekend",
   stop_out: "Margin stop out",
+  partial_take_profit: "Partial take profit",
 };
 
 export function mapClosedTrade(id: string, data: DocumentData): Trade | null {

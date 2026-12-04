@@ -150,3 +150,31 @@ export function orderChange(current: { price: number; stopLoss?: number; takePro
   if (next.expiresAt !== undefined && (current.expiresAt ?? null) !== next.expiresAt) out.expiresAt = next.expiresAt;
   return out;
 }
+
+export interface PartialTakeDraft { price: number; lots: number; breakEven: boolean }
+
+/**
+ * Same checks as the engine for a partial take profit ("scale out") on an open
+ * position: the level beyond the entry in profit and beyond the current
+ * closing price, before the take profit when there is one, and a volume on
+ * the 0.01 step that leaves lots open.
+ */
+export function partialTakeErrors(side: Side, entry: number, closing: number | undefined, openLots: number, takeProfit: number | null, draft: { price: number; lots: number }, digits: number): string[] {
+  const buy = side === "buy", word = buy ? "above" : "below";
+  const beyond = (a: number, b: number) => (buy ? a > b : a < b);
+  const errors: string[] = [];
+  if (openLots <= 0.01) errors.push(`A ${openLots.toFixed(2)}-lot position cannot be split: use the take profit.`);
+  else if (!(draft.lots >= 0.01) || draft.lots >= openLots || Math.abs(Math.round(draft.lots * 100) - draft.lots * 100) > 1e-6) errors.push(`Partial take profit closes between 0.01 and ${(Math.round((openLots - 0.01) * 100) / 100).toFixed(2)} lots; to close it all, use the take profit.`);
+  if (!beyond(draft.price, entry)) errors.push(`Partial take profit must be ${word} the entry price ${entry.toFixed(digits)} (in profit).`);
+  else if (closing !== undefined && !beyond(draft.price, closing)) errors.push(`Partial take profit must be ${word} the current ${buy ? "bid" : "ask"} ${closing.toFixed(digits)}, or it would close part of the position straight away.`);
+  if (takeProfit !== null && !beyond(takeProfit, draft.price)) errors.push(`Partial take profit must be before the take profit ${takeProfit.toFixed(digits)}, which closes everything.`);
+  return errors;
+}
+
+/** Request field for the engine: the new partial take profit, null to remove it, undefined when unchanged. */
+export function partialTakeChange(current: { price: number; lots: number; breakEven?: boolean } | undefined, next: PartialTakeDraft | null): PartialTakeDraft | null | undefined {
+  if (!current && !next) return undefined;
+  if (!next) return null;
+  if (current && current.price === next.price && current.lots === next.lots && !!current.breakEven === next.breakEven) return undefined;
+  return next;
+}

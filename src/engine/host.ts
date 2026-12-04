@@ -1,6 +1,6 @@
 import type { LocalVenue, Snapshot } from "./venue";
 import type { OrderChange, PositionChange } from "./core";
-import type { AlertRequest, NoticeChange, OrderRequest } from "./types";
+import type { AlertRequest, NoticeChange, OrderRequest, PartialTakeProfit } from "./types";
 import { NEAR_LIMIT_MAX_PERCENT, NEAR_LIMIT_MIN_PERCENT, NOTICE_KINDS } from "./core";
 import { EngineError } from "./types";
 import { requestClass, type RequestLimiter } from "./rate-limit";
@@ -149,13 +149,22 @@ export function parseAlertRequest(body: unknown): AlertRequest {
   return { symbol, condition, price: num(body.price, "price", false)!, ...(note !== undefined ? { note: note as string } : {}) };
 }
 
+/** Strictly reads a partial take profit: { price, lots, breakEven? } (the engine checks the levels). */
+function parsePartialTake(v: unknown): PartialTakeProfit {
+  if (!isObject(v)) throw new EngineError("bad_request", "partialTake must be an object { price, lots, breakEven? } or null.");
+  const extra = Object.keys(v).filter(k => !["price", "lots", "breakEven"].includes(k));
+  if (extra.length) throw new EngineError("bad_request", `Unknown field in partialTake: ${extra.join(", ")}.`);
+  if (v.breakEven !== undefined && typeof v.breakEven !== "boolean") throw new EngineError("bad_request", "partialTake.breakEven must be true or false.");
+  return { price: num(v.price, "partialTake.price", false)!, lots: num(v.lots, "partialTake.lots", false)!, ...(v.breakEven ? { breakEven: true } : {}) };
+}
+
 /** An order id sent as a link target: a short string without spaces. */
 function orderId(v: unknown): string {
   if (typeof v !== "string" || !/^[A-Za-z0-9_:.-]{1,100}$/.test(v)) throw new EngineError("bad_request", "ocoWith must be the id of a pending order.");
   return v;
 }
 
-function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit" | "trailingPips" | "expiresAt" | "ocoWith")[]): OrderChange & PositionChange {
+function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit" | "trailingPips" | "expiresAt" | "ocoWith" | "partialTake")[]): OrderChange & PositionChange {
   if (!isObject(body)) throw new EngineError("bad_request", "The change must be a JSON object.");
   const extra = Object.keys(body).filter(k => !(fields as string[]).includes(k));
   if (extra.length) throw new EngineError("bad_request", `Unknown field: ${extra.join(", ")}.`);
@@ -166,6 +175,7 @@ function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit"
   if ("trailingPips" in body) out.trailingPips = level(body.trailingPips, "trailingPips");
   if ("expiresAt" in body) out.expiresAt = level(body.expiresAt, "expiresAt");
   if ("ocoWith" in body) out.ocoWith = body.ocoWith === null ? null : orderId(body.ocoWith);
+  if ("partialTake" in body) out.partialTake = body.partialTake === null ? null : parsePartialTake(body.partialTake);
   if (!Object.keys(out).length) throw new EngineError("bad_request", "Nothing to change.");
   return out;
 }
@@ -308,10 +318,10 @@ export async function handleEngineRequest(req: HostRequest, opts: HostOptions): 
     }
     if (collection === "positions" && itemId && !action) {
       if (method !== "PATCH") return fail("method_not_allowed", "Use PATCH.");
-      const change = parseChange(req.body, ["stopLoss", "takeProfit", "trailingPips"]);
+      const change = parseChange(req.body, ["stopLoss", "takeProfit", "trailingPips", "partialTake"]);
       await needsTrading();
-      const { stopLoss, takeProfit, trailingPips } = change;
-      return ok(await opts.venue.modify(accountId, itemId, { ...("stopLoss" in change ? { stopLoss } : {}), ...("takeProfit" in change ? { takeProfit } : {}), ...("trailingPips" in change ? { trailingPips } : {}) }));
+      const { stopLoss, takeProfit, trailingPips, partialTake } = change;
+      return ok(await opts.venue.modify(accountId, itemId, { ...("stopLoss" in change ? { stopLoss } : {}), ...("takeProfit" in change ? { takeProfit } : {}), ...("trailingPips" in change ? { trailingPips } : {}), ...("partialTake" in change ? { partialTake } : {}) }));
     }
     return fail("not_found", "Unknown address.");
   } catch (e) {
