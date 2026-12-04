@@ -26,6 +26,7 @@ import { hedgeHold, hedgingOff, ticketHedge } from './hedging';
 import { HEDGING_RULE_TEXT } from '@/engine/hedging';
 import { TARGET_STOP_RULE_TEXT, targetStopNote } from '@/engine/target-stop';
 import TicketRiskSize from './TicketRiskSize';
+import TicketPresets from './TicketPresets';
 import StatementBar from './StatementBar';
 import { engineLabel, useEngine, type EngineHandle } from './useEngine';
 import { pausedSentence, pausedUntilText } from './paused';
@@ -551,6 +552,11 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
       <select value={type} onChange={e => setType(e.target.value as typeof type)} className={`${field} mt-1 font-sans`}>
         <option value="market">Market execution</option><option value="limit">Pending · Limit</option><option value="stop">Pending · Stop</option>
       </select></label>
+
+    <TicketPresets fields={{ lots: lotsText, sl: slText, tp: tpText, trail: trailText, partPips: partPipsText, partLots: partLotsText, partBreakEven, bePips: bePipsText, beLock: beLockText, deviation: deviationText }} onApply={next => {
+      setSent(''); setLotsText(next.lots); setSlText(next.sl); setTpText(next.tp); setTrailText(next.trail); setPartPipsText(next.partPips); setPartLotsText(next.partLots); setPartBreakEven(next.partBreakEven); setBePipsText(next.bePips); setBeLockText(next.beLock); setDeviationText(next.deviation);
+      if (next.trail || next.partPips || next.bePips || (type === 'market' && next.deviation)) setMoreOpen(true);
+    }} />
 
     <div>
       <label htmlFor="ticket-lots" className="text-xs text-muted-foreground">Volume (lots)</label>

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 20:30 UTC — [autopilot] FYNX Trade: saved order set-ups ("Presets") in one tap
+
+- The order ticket in the terminal has a new "Presets" row. Set up a trade the way you like it (stop loss, take profit, trailing stop, partial take profit, automatic break-even, price protection), press "Save this set-up", give it a name like "Scalp" or "Swing", and choose whether to save the volume too.
+- Next time, one tap on the name fills the whole ticket. The preset in use is highlighted, saving under the same name updates it, and the small × removes it. Up to 8 presets, kept in your browser and available on every pair.
+- Safe by design: a preset only fills the ticket, it never sends an order; you still see the order review and press Confirm. Set-ups that would be refused (for example a break-even beyond the take profit) are explained in plain words and not saved.
+- See it at https://www.fynxfunded.com/trade/access (order panel, under "Order type"; on phones in the Trade tab).
+
 ## 2026-12-04 16:25 UTC — [autopilot] FYNX Trade: automatic break-even straight from the order ticket
 
 - New in the order ticket (More options → "Automatic break-even"): type how many pips in profit should move your stop loss to the entry, and optionally a few pips to lock in. Quick +10 / +20 buttons, and a live preview shows where it fires and where the stop goes for a buy and a sell, plus the dollars locked in.
