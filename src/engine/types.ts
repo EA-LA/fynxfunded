@@ -80,6 +80,15 @@ export interface OrderRequest {
    */
   trailingPips?: number;
   /**
+   * Partial take profit ("scale out") the position gets the moment it opens
+   * (market orders at once, pending orders when they fill): close `lots` at
+   * `price`, optionally moving the stop of the rest to break-even. Checked
+   * like `modifyPosition(..., { partialTake })` against the entry price (the
+   * fill for market orders, the order price for pending orders) and the
+   * order's volume and take profit.
+   */
+  partialTake?: PartialTakeProfit;
+  /**
    * Pending orders only: when the order is cancelled by the engine if it has
    * not filled (milliseconds since epoch, "good till date"). Missing = good
    * till cancelled. At least EXPIRY_MIN_MS ahead and at most EXPIRY_MAX_MS.
@@ -196,6 +205,8 @@ export interface PendingOrder {
   takeProfit?: number;
   /** Trailing stop distance in pips the position gets when this order fills. */
   trailingPips?: number;
+  /** Partial take profit the position gets when this order fills. See OrderRequest.partialTake. */
+  partialTake?: PartialTakeProfit;
   /** Expiry time (ms since epoch); missing = good till cancelled. See OrderRequest.expiresAt. */
   expiresAt?: number;
   /** Id of the pending order this one is linked with ("one cancels the other"); both point at each other. */

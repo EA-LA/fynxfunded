@@ -92,3 +92,28 @@ export function protectionPrices(side: "buy" | "sell", reference: number, slPips
     takeProfit: tpPips ? round(reference + dir * tpPips * pipSize) : undefined,
   };
 }
+
+/** A partial take profit typed in the order ticket: pips from the entry and lots to close. */
+export interface TicketPartialDraft { pips: number | null; lots: number | null; breakEven: boolean }
+
+/**
+ * Turns the ticket's partial take profit (pips in profit from the entry, lots
+ * to close) into the engine's `partialTake` for `side`, with the same checks
+ * as the engine in plain words: a level inside the take profit and a volume
+ * on the 0.01 step that leaves part of the trade open. `reference` is the ask
+ * (buy) / bid (sell) for a market order or the order price for a pending
+ * order; null when the draft is empty (the field is off).
+ */
+export function ticketPartialTake(side: "buy" | "sell", reference: number | null, orderLots: number | null, tpPips: number | null, draft: TicketPartialDraft, pipSize: number, digits: number): { value: { price: number; lots: number; breakEven?: true } | null; errors: string[] } {
+  if (draft.pips === null && draft.lots === null) return { value: null, errors: [] };
+  const errors: string[] = [];
+  if (draft.pips === null || draft.lots === null) errors.push("Partial take profit: type both the pips and the lots to close, or clear both.");
+  if (draft.pips !== null && tpPips !== null && draft.pips >= tpPips) errors.push(`Partial take profit must be closer than the take profit (${tpPips} pips), which closes everything.`);
+  if (draft.lots !== null && orderLots !== null) {
+    if (orderLots <= 0.01) errors.push(`A ${orderLots.toFixed(2)}-lot trade cannot be split: use the take profit.`);
+    else if (!(draft.lots >= 0.01) || draft.lots >= orderLots || Math.abs(Math.round(draft.lots * 100) - draft.lots * 100) > 1e-6) errors.push(`Partial take profit closes between 0.01 and ${(Math.round((orderLots - 0.01) * 100) / 100).toFixed(2)} lots; to close it all, use the take profit.`);
+  }
+  if (errors.length || reference === null || !Number.isFinite(reference) || reference <= 0 || draft.pips === null || draft.lots === null) return { value: null, errors };
+  const price = Number((reference + (side === "buy" ? 1 : -1) * draft.pips * pipSize).toFixed(digits));
+  return { value: { price, lots: draft.lots, ...(draft.breakEven ? { breakEven: true as const } : {}) }, errors };
+}

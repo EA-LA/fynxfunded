@@ -3,7 +3,7 @@ import type { PendingOrder } from '@/engine/types';
 import type { Snapshot } from '@/engine/venue';
 import { findPair } from './instruments';
 import { editorRiskProblem, tradeRiskFromSnapshot } from './trade-risk';
-import { levelOutcome, openSidePrice, orderChange, parseLevel, parseTrailing, pendingErrors, pipsAway, trailingPreview } from './protection';
+import { levelOutcome, openSidePrice, orderChange, parseLevel, parseTrailing, partialTakeErrors, pendingErrors, pipsAway, trailingPreview } from './protection';
 import type { EngineHandle } from './useEngine';
 import { closedSentence, type PairMarket } from './market-hours';
 import ExpiryPicker from './ExpiryPicker';
@@ -30,6 +30,7 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
   const [expiryChoice, setExpiryChoice] = useState<ExpiryChoice>(() => choiceFor(o.expiresAt, now));
   const [expiryText, setExpiryText] = useState(o.expiresAt === undefined ? '' : toLocalInput(o.expiresAt));
   const [ocoChoice, setOcoChoice] = useState(o.ocoWith ?? '');
+  const [dropPartial, setDropPartial] = useState(false);
   const ocoValue = chosenLink(ocoChoice, snapshot.state.orders, o.id);
   const quote = snapshot.quotes[o.symbol];
   const market = quote ? openSidePrice(o.side, quote) : undefined;
@@ -49,6 +50,13 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
   const errors = fieldErrors.length || price === null ? fieldErrors : pendingErrors(o.side, o.type, priceMoved ? market : undefined, price, slValue, tpValue, digits);
   const change = !fieldErrors.length && price !== null ? orderChange(o, { price, stopLoss: slValue, takeProfit: tpValue, trailingPips: trailValue, expiresAt: expiryValueOrNull }) : {};
   Object.assign(change, !fieldErrors.length && price !== null ? linkChange(o.ocoWith, ocoValue) : {});
+  // A partial take profit set in the ticket: kept unless removed, and it must stay valid for a moved price or target.
+  const keptPartial = o.partialTake && !dropPartial ? o.partialTake : null;
+  if (o.partialTake && dropPartial && !fieldErrors.length && price !== null) Object.assign(change, { partialTake: null });
+  if (keptPartial && !fieldErrors.length && price !== null && (price !== o.price || tpValue !== (o.takeProfit ?? null))) {
+    const clash = partialTakeErrors(o.side, price, undefined, o.lots, tpValue, keptPartial, digits);
+    if (clash.length) errors.push(...clash.map(e => `${e} Move the price or target, or remove the partial take profit.`));
+  }
   // After the fill the position starts trailing once the price is the distance beyond the fill (about the order price).
   const trailStart = pair && price !== null && trailValue !== null ? trailingPreview(pair, o.side, price, undefined, trailValue, null).startsAt : null;
   const changed = Object.keys(change).length > 0;
@@ -68,10 +76,11 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
   const save = async () => {
     if (errors.length || !changed || price === null || closed) return;
     const ok = await engine.run(g => g.modifyOrder(snapshot.state.accountId, o.id, change));
-    if (ok) onDone(`${o.symbol} ${o.side} ${o.type} ${o.id}: price ${price.toFixed(digits)}, stop loss ${slValue === null ? 'none' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'none' : tpValue.toFixed(digits)}, ${expiryValueOrNull === null ? 'good till cancelled' : `expires ${expiryAt(expiryValueOrNull)}`}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${ocoValue ? `, linked with order ${ocoValue} (one cancels the other)` : o.ocoWith !== undefined ? `, no longer linked with order ${o.ocoWith}` : ''}.`);
+    if (ok) onDone(`${o.symbol} ${o.side} ${o.type} ${o.id}: price ${price.toFixed(digits)}, stop loss ${slValue === null ? 'none' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'none' : tpValue.toFixed(digits)}, ${expiryValueOrNull === null ? 'good till cancelled' : `expires ${expiryAt(expiryValueOrNull)}`}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${ocoValue ? `, linked with order ${ocoValue} (one cancels the other)` : o.ocoWith !== undefined ? `, no longer linked with order ${o.ocoWith}` : ''}${o.partialTake ? (dropPartial ? ', partial take profit removed' : `, partial take profit ${o.partialTake.lots.toFixed(2)} lots at ${o.partialTake.price.toFixed(digits)}`) : ''}.`);
   };
 
   const input = 'mt-1 w-full min-w-0 rounded-md border bg-background px-2 py-1.5 font-mono text-sm';
+  const partialAt = keptPartial && pair && price !== null ? levelOutcome(pair, o.side, keptPartial.lots, price, keptPartial.price, snapshot.quotes) : null;
   const result = (r: ReturnType<typeof outcome>, none: string, testId: string) => <p className="mt-1 min-h-4 text-muted-foreground" data-testid={testId}>{r ? <>If hit after the fill: <span className={r.dollars !== null && r.dollars < 0 ? 'text-red-500' : 'text-emerald-500'}>{r.dollars === null ? '—' : money(r.dollars)}</span> ({r.pips > 0 ? '+' : ''}{r.pips.toFixed(1)} pips)</> : none}</p>;
   return <form data-testid="order-editor" aria-label={`Edit ${o.symbol} order ${o.id}`} className="sticky left-0 grid max-w-[100vw] gap-3 bg-secondary/30 p-3 text-xs md:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={e => { e.preventDefault(); void save(); }}>
     <div>
@@ -104,6 +113,13 @@ export default function OrderEditor({ order: o, snapshot, engine, onDone, hours,
         {trailText && <button type="button" onClick={() => setTrail('')} className="rounded border px-2 py-0.5 hover:bg-secondary">Trailing off</button>}
       </div>
     </div>
+    {o.partialTake && <div className="md:col-span-3 md:col-start-1" data-testid="order-partial">
+      <p className="text-muted-foreground">Partial take profit after the fill</p>
+      <p className="mt-1 min-h-4" data-testid="order-partial-outcome">{dropPartial
+        ? <>Saving removes the partial take profit ({o.partialTake.lots.toFixed(2)} lots at <span className="font-mono">{o.partialTake.price.toFixed(digits)}</span>). You can set a new one on the position after the fill.</>
+        : <>When the order fills, the position closes {o.partialTake.lots.toFixed(2)} of {o.lots.toFixed(2)} lots once the {o.side === 'buy' ? 'bid' : 'ask'} reaches <span className="font-mono">{o.partialTake.price.toFixed(digits)}</span>{partialAt && partialAt.dollars !== null ? <> (<span className={partialAt.dollars < 0 ? 'text-red-500' : 'text-emerald-500'}>{money(partialAt.dollars)}</span> before commission if it fills at {price!.toFixed(digits)})</> : ''}{o.partialTake.breakEven ? ', then moves the stop of the rest to the entry price' : ''}.</>}</p>
+      <label className="mt-1 flex items-center gap-1.5"><input type="checkbox" checked={dropPartial} onChange={e => setDropPartial(e.target.checked)} /> Remove the partial take profit</label>
+    </div>}
     <ExpiryPicker id={id} choice={expiryChoice} onChoice={setExpiryChoice} dateText={expiryText} onDateText={setExpiryText} now={now} className="md:col-span-3 md:col-start-1 md:max-w-md" />
     <OcoPicker id={id} orders={snapshot.state.orders} selfId={o.id} value={ocoValue} onChange={setOcoChoice} draft={price !== null ? { symbol: o.symbol, side: o.side, type: o.type, price } : null} className="md:col-span-3 md:col-start-1 md:max-w-md" />
     <div className="flex flex-col gap-2 md:col-start-4 md:row-start-1 md:row-span-3 md:w-40">

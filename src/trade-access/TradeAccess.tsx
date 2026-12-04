@@ -12,7 +12,7 @@ import {
   CONTRACT_SIZE, DEFAULT_SYMBOL, FOREX_PAIRS, LOT_MAX, LOT_MIN, LOT_STEP, calculatorKind, findPair,
   loadFavorites, normalizeLots, pairLabel, pairName, saveFavorites, searchPairs, type ForexGroup, type ForexPair,
 } from './instruments';
-import { parsePips, protectionPrices, rulesInDollars, ticketFigures, type AccountRules } from './ticket';
+import { parsePips, protectionPrices, rulesInDollars, ticketFigures, ticketPartialTake, type AccountRules } from './ticket';
 import { orderCosts, weekdayName } from './costs';
 import { reasonLabel } from './statement';
 import { pairWeekendCutoff, weekendNote, weekendRule, weekendRuleText } from './weekend-close';
@@ -377,6 +377,34 @@ function TicketTrailing({ pair, text, onText, type, entry, quote }: { pair: Fore
   </div>;
 }
 
+/** Optional partial take profit in the order ticket: close part of the trade a number of pips in profit. */
+function TicketPartial({ pair, pipsText, onPips, lotsText, onLots, breakEven, onBreakEven, orderLots, type, entry, quote, errors }: { pair: ForexPair; pipsText: string; onPips: (v: string) => void; lotsText: string; onLots: (v: string) => void; breakEven: boolean; onBreakEven: (v: boolean) => void; orderLots: number | null; type: 'market' | 'limit' | 'stop'; entry: string; quote?: { bid: number; ask: number }; errors: string[] }) {
+  const pips = parsePips(pipsText), lots = lotsText.trim() ? Number(lotsText.trim().replace(',', '.')) : null;
+  const ref = (side: Side) => (type === 'market' ? (side === 'buy' ? quote?.ask : quote?.bid) : Number(entry.replace(',', '.')));
+  const at = (side: Side) => { const r = ref(side); return pips !== null && r !== undefined && Number.isFinite(r) && r > 0 ? (r + (side === 'buy' ? 1 : -1) * pips * pair.pipSize).toFixed(pair.digits) : null; };
+  const buyAt = at('buy'), sellAt = at('sell');
+  const half = orderLots !== null && orderLots > 0.01 ? Math.floor((orderLots / 2) * 100) / 100 : null;
+  const rest = orderLots !== null && lots !== null && Number.isFinite(lots) ? Math.round((orderLots - lots) * 100) / 100 : null;
+  const input = 'w-full min-w-0 rounded-md border bg-background px-2.5 py-2 font-mono text-sm tabular-nums outline-none focus:ring-2 focus:ring-ring';
+  return <fieldset className="min-w-0" data-testid="ticket-partial">
+    <legend className="text-xs text-muted-foreground">Partial take profit (close part at a first target)</legend>
+    <div className="mt-1 grid grid-cols-2 gap-1">
+      <div className="min-w-0"><label htmlFor="ticket-partial-pips" className="sr-only">Partial take profit, pips in profit</label><input id="ticket-partial-pips" inputMode="decimal" value={pipsText} onChange={e => onPips(e.target.value)} placeholder="Pips" aria-invalid={errors.length > 0} aria-describedby="ticket-partial-help" className={input} /></div>
+      <div className="min-w-0"><label htmlFor="ticket-partial-lots" className="sr-only">Lots to close at the partial take profit</label><input id="ticket-partial-lots" inputMode="decimal" value={lotsText} onChange={e => onLots(e.target.value)} placeholder="Lots" aria-invalid={errors.length > 0} aria-describedby="ticket-partial-help" className={input} /></div>
+    </div>
+    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+      {half !== null && <button type="button" onClick={() => onLots(half.toFixed(2))} aria-pressed={lots === half} className={`rounded border px-2 py-0.5 ${lots === half ? 'border-primary bg-primary/10' : 'hover:bg-secondary'}`}>Half ({half.toFixed(2)} lots)</button>}
+      <label className="flex items-center gap-1.5 text-muted-foreground"><input type="checkbox" checked={breakEven} onChange={e => onBreakEven(e.target.checked)} /> Then stop to break-even</label>
+      {(pipsText || lotsText) && <button type="button" onClick={() => { onPips(''); onLots(''); }} className="rounded border px-2 py-0.5 hover:bg-secondary">Clear</button>}
+    </div>
+    <p id="ticket-partial-help" data-testid="ticket-partial-help" className={`mt-1 text-[11px] ${errors.length ? 'text-red-500' : 'text-muted-foreground'}`}>
+      {errors.length ? errors.join(' ')
+        : pips === null || lots === null ? 'Off. With pips and lots, the trading server closes that part once the trade is that far in profit, even with this page closed.'
+        : <>Closes {lots.toFixed(2)} lots {pips} pips in profit{buyAt && sellAt ? ` (${buyAt} on a buy, ${sellAt} on a sell${type === 'market' ? ' from the current price' : ''})` : ''}{rest !== null && rest > 0 ? `; ${rest.toFixed(2)} lots stay open` : ''}{breakEven ? ' with the stop moved to the entry price' : ''}.{type !== 'market' ? ' Applied when the order fills.' : ''}</>}
+    </p>
+  </fieldset>;
+}
+
 /** Market orders: optional price protection (largest move against the trader between Confirm and the fill). */
 function TicketDeviation({ pair, text, onText }: { pair: ForexPair; text: string; onText: (v: string) => void }) {
   const d = parseDeviation(text);
@@ -403,6 +431,7 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
   const [review, setReview] = useState<Side | null>(null), [sent, setSent] = useState('');
   const [expiryChoice, setExpiryChoice] = useState<ExpiryChoice>('gtc'), [expiryText, setExpiryText] = useState('');
   const [ocoChoice, setOcoChoice] = useState('');
+  const [partPipsText, setPartPipsText] = useState(''), [partLotsText, setPartLotsText] = useState(''), [partBreakEven, setPartBreakEven] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
   // Order details start open on wide screens, folded on phones.
   const [detailsOpen, setDetailsOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(min-width: 1024px)').matches);
@@ -417,6 +446,13 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
   const step = (dir: 1 | -1) => setLotsText(((normalizeLots((lots ?? LOT_MIN) + dir * LOT_STEP) ?? LOT_MIN)).toFixed(2));
   const sl = parsePips(slText), tp = parsePips(tpText);
   const trail = parseTrailing(trailText), trailPips = trail.ok ? trail.value : null;
+  // Partial take profit: pips in profit and lots to close (both or neither).
+  const partPips = parsePips(partPipsText), partLotsRaw = partLotsText.trim().replace(',', '.'), partLots = partLotsRaw ? Number(partLotsRaw) : null;
+  const partFieldErrors = [...(partPipsText.trim() && partPips === null ? ['Partial take profit: pips must be a number above 0.'] : []), ...(partLots !== null && !Number.isFinite(partLots) ? ['Partial take profit: lots must be a number like 0.50.'] : [])];
+  const partDraft = { pips: partPips, lots: partLots !== null && Number.isFinite(partLots) ? Math.round(partLots * 1e6) / 1e6 : null, breakEven: partBreakEven };
+  const partCheck = ticketPartialTake(review ?? 'buy', null, lots, tp, partDraft, pair.pipSize, pair.digits);
+  const partErrors = partFieldErrors.length ? partFieldErrors : partCheck.errors;
+  const partOn = partDraft.pips !== null && partDraft.lots !== null && !partErrors.length;
   // Price protection only applies to market orders; pending orders fill at their own price.
   const deviation = type === 'market' ? parseDeviation(deviationText) : { ok: true as const, value: null };
   const deviationPips = deviation.ok ? deviation.value : null;
@@ -456,15 +492,17 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
   const canSend = !!(!closedAccount && marketOpen && account?.tradingEnabled && engine.status?.execution && !engine.status.paused && !newsBlocks(news) && !weekendBlocks && !exposureBlocks && !riskBlocks && !hedgeBlocks && engine.snapshot && quote);
   const holdReason = !marketOpen ? closedSentence(pair.symbol, market, now) : !account ? 'Open a purchased account to trade.' : closedAccount ? closedAccount : !account.tradingEnabled ? (account.tradingHoldReason || 'Trading is not available yet.') : !engine.status?.connected ? 'Trading isn\u2019t connected yet.' : engine.status.paused ? pausedSentence(engine.status.paused, now) : newsBlocks(news) ? newsHoldSentence(news.active!, pair.symbol, now, undefined, news.holdPending) : weekendBlocks ? weekend!.text : exposureBlocks ? exposure!.text : riskBlocks ? riskRule!.text : hedgeBlocks ? hedge!.text : !quote ? `No live ${pair.symbol} price from the trading server.` : !engine.status.execution ? (engine.status.message || 'The trading server is not accepting orders right now.') : !engine.snapshot ? 'Loading this account from the trading server.' : '';
   const send = async () => {
-    if (!review || !lots || !account || !quote || !trail.ok || !expiry.ok || !deviation.ok) return;
+    if (!review || !lots || !account || !quote || !trail.ok || !expiry.ok || !deviation.ok || partErrors.length) return;
     // "End of today" is worked out at the moment of sending.
     const exp = type === 'market' ? { ok: true as const, value: null } : expiryValue(expiryChoice, expiryText, Date.now());
     if (!exp.ok) return;
     const entryPrice = type === 'market' ? (review === 'buy' ? quote.ask : quote.bid) : Number(entry.replace(',', '.'));
     if (!Number.isFinite(entryPrice) || entryPrice <= 0) { setSent(''); return; }
     const p = protectionPrices(review, entryPrice, sl, tp, pair.pipSize, pair.digits);
-    const ok = await engine.run(g => g.placeOrder(account.accountId, { symbol: pair.symbol, side: review, type, lots, ...(type !== 'market' ? { price: entryPrice } : {}), ...p, ...(trailPips !== null ? { trailingPips: trailPips } : {}), ...(exp.value !== null ? { expiresAt: exp.value } : {}), ...(type === 'market' && deviationPips !== null ? { expectedPrice: entryPrice, maxDeviationPips: deviationPips } : {}), ...(ocoWith ? { ocoWith } : {}), clientId: crypto.randomUUID() }));
-    if (ok) { setSent(`${review === 'buy' ? 'Bought' : 'Sold'} ${lots.toFixed(2)} ${pair.symbol}${type === 'market' ? '' : ` (${type} order placed${exp.value !== null ? `, expires ${expiryAt(exp.value)}` : ''}${ocoWith ? `, linked with order ${ocoWith}: one cancels the other` : ''})`}.`); setReview(null); setOcoChoice(''); }
+    const partial = ticketPartialTake(review, entryPrice, lots, tp, partDraft, pair.pipSize, pair.digits);
+    if (partial.errors.length) return;
+    const ok = await engine.run(g => g.placeOrder(account.accountId, { symbol: pair.symbol, side: review, type, lots, ...(type !== 'market' ? { price: entryPrice } : {}), ...p, ...(trailPips !== null ? { trailingPips: trailPips } : {}), ...(partial.value ? { partialTake: partial.value } : {}), ...(exp.value !== null ? { expiresAt: exp.value } : {}), ...(type === 'market' && deviationPips !== null ? { expectedPrice: entryPrice, maxDeviationPips: deviationPips } : {}), ...(ocoWith ? { ocoWith } : {}), clientId: crypto.randomUUID() }));
+    if (ok) { setSent(`${review === 'buy' ? 'Bought' : 'Sold'} ${lots.toFixed(2)} ${pair.symbol}${type === 'market' ? '' : ` (${type} order placed${exp.value !== null ? `, expires ${expiryAt(exp.value)}` : ''}${ocoWith ? `, linked with order ${ocoWith}: one cancels the other` : ''})`}${partial.value ? `, partial take profit ${partial.value.lots.toFixed(2)} lots at ${partial.value.price.toFixed(pair.digits)}${partial.value.breakEven ? ' then stop to break-even' : ''}` : ''}.`); setReview(null); setOcoChoice(''); }
   };
   const field = 'w-full rounded-md border bg-background px-2.5 py-2 font-mono text-sm tabular-nums outline-none focus:ring-2 focus:ring-ring';
   return <div className="flex flex-col gap-4 overflow-y-auto p-4" data-testid="order-ticket">
@@ -507,14 +545,15 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
     </div>
     {riskRule && <p role="status" data-testid="trade-risk-note" className={`-mt-2 flex items-start gap-1.5 rounded-md p-2 text-[11px] ${riskRule.blocks ? 'bg-red-500/10 text-red-600 dark:text-red-400' : riskRule.warn ? 'bg-amber-500/10' : 'bg-secondary/60 text-muted-foreground'}`}><ShieldAlert size={12} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{riskRule.text}</span></p>}
     {(() => {
-      const set = [trailText && 'trailing stop', type === 'market' && deviationText && 'price protection', type !== 'market' && expiryChoice !== 'gtc' && 'expiry', type !== 'market' && ocoWith && 'linked order'].filter(Boolean);
+      const set = [trailText && 'trailing stop', (partPipsText || partLotsText) && 'partial take profit', type === 'market' && deviationText && 'price protection', type !== 'market' && expiryChoice !== 'gtc' && 'expiry', type !== 'market' && ocoWith && 'linked order'].filter(Boolean);
       return <details open={moreOpen || set.length > 0} onToggle={e => setMoreOpen((e.currentTarget as HTMLDetailsElement).open)} className="group rounded-lg border" data-testid="ticket-more">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
-          <span>More options <span className="font-normal text-muted-foreground">· {set.length ? set.join(', ') : type === 'market' ? 'trailing stop, price protection' : 'trailing stop, expiry, one-cancels-other'}</span></span>
+          <span>More options <span className="font-normal text-muted-foreground">· {set.length ? set.join(', ') : type === 'market' ? 'trailing stop, partial take profit, price protection' : 'trailing stop, partial take profit, expiry, one-cancels-other'}</span></span>
           <ChevronDown size={14} className="shrink-0 transition group-open:rotate-180" aria-hidden="true" />
         </summary>
         <div className="space-y-4 border-t px-3 pb-3 pt-3">
           <TicketTrailing pair={pair} text={trailText} onText={setTrailText} type={type} entry={entry} quote={quote} />
+          <TicketPartial pair={pair} pipsText={partPipsText} onPips={setPartPipsText} lotsText={partLotsText} onLots={setPartLotsText} breakEven={partBreakEven} onBreakEven={setPartBreakEven} orderLots={lots} type={type} entry={entry} quote={quote} errors={partErrors} />
           {type === 'market' && <TicketDeviation pair={pair} text={deviationText} onText={setDeviationText} />}
           {type !== 'market' && <ExpiryPicker id="ticket" choice={expiryChoice} onChoice={setExpiryChoice} dateText={expiryText} onDateText={setExpiryText} now={now} />}
           {type !== 'market' && <OcoPicker id="ticket" orders={pendingOrders} value={ocoWith} onChange={setOcoChoice} draft={review && Number.isFinite(Number(entry.replace(',', '.'))) && entry ? { symbol: pair.symbol, side: review, type, price: Number(entry.replace(',', '.')) } : null} />}
@@ -530,7 +569,7 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
 
     {review && lots && <div role="status" className={`rounded-lg border p-3 text-sm ${review === 'buy' ? 'border-blue-500/40 bg-blue-500/5' : 'border-red-500/40 bg-red-500/5'}`} data-testid="order-review">
       <div className="flex items-start justify-between gap-2"><p className="font-semibold">{review === 'buy' ? 'Buy' : 'Sell'} {lots.toFixed(2)} {pair.symbol} {type === 'market' ? 'at market' : `${type} at ${entry || '—'}`}</p><button type="button" aria-label="Close order review" onClick={() => setReview(null)}><X size={14} /></button></div>
-      <p className="mt-1 text-xs text-muted-foreground">Stop loss {sl ? `${sl} pips` : 'off'} · Take profit {tp ? `${tp} pips` : 'off'}{trailPips !== null ? ` · trailing stop ${trailPips} pips` : ''}{f.risk !== null ? ` · risk ${money(f.risk)}` : ''}{type !== 'market' && expiry.ok ? ` · ${expiry.value === null ? 'good till cancelled' : `expires ${expiryAt(expiry.value)}`}` : ''}{type === 'market' && deviationPips !== null ? ` · ${deviationPips === 0 ? 'fills only at the price shown or better' : `fills only within ${deviationPips} pips of the price shown`}` : ''}</p>
+      <p className="mt-1 text-xs text-muted-foreground">Stop loss {sl ? `${sl} pips` : 'off'} · Take profit {tp ? `${tp} pips` : 'off'}{trailPips !== null ? ` · trailing stop ${trailPips} pips` : ''}{partOn ? ` · partial take profit ${partDraft.lots!.toFixed(2)} lots at ${partDraft.pips} pips${partBreakEven ? ', then stop to break-even' : ''}` : ''}{f.risk !== null ? ` · risk ${money(f.risk)}` : ''}{type !== 'market' && expiry.ok ? ` · ${expiry.value === null ? 'good till cancelled' : `expires ${expiryAt(expiry.value)}`}` : ''}{type === 'market' && deviationPips !== null ? ` · ${deviationPips === 0 ? 'fills only at the price shown or better' : `fills only within ${deviationPips} pips of the price shown`}` : ''}</p>
       {ocoPartner && <p className="mt-1 text-xs" data-testid="review-oco">Linked with {orderLabel(ocoPartner)}: if either fills, the other is cancelled.</p>}
       {type === 'market' && deviationPips !== null && quote && <p className="mt-1 text-xs" data-testid="review-protection">Price now {(review === 'buy' ? quote.ask : quote.bid).toFixed(pair.digits)} ({review === 'buy' ? 'ask' : 'bid'}). {review === 'buy' ? 'Highest' : 'Lowest'} fill accepted: {(review === 'buy' ? quote.ask + deviationPips * pair.pipSize : quote.bid - deviationPips * pair.pipSize).toFixed(pair.digits)}, counted from the price when you press Confirm.</p>}
       {costs.margin !== null && <p className="mt-1 text-xs" data-testid="review-costs">Margin {money(costs.margin)}{costs.freeMarginAfter !== null ? ` · free margin after ${money(costs.freeMarginAfter)}` : ''}{costs.commissionRoundTurn !== null ? ` · commission ${money(costs.commissionRoundTurn)} round turn` : ''}</p>}
@@ -539,9 +578,10 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
       {costs.volumeProblem && <p role="alert" className="mt-2 text-xs text-red-500" data-testid="volume-warning">{costs.volumeProblem} The trading server will refuse this volume.</p>}
       {deviation.ok === false && <p role="alert" className="mt-2 text-xs text-red-500">{deviation.error} Fix it or clear the field to send.</p>}
       {trail.ok === false && <p role="alert" className="mt-2 text-xs text-red-500">{trail.error} Fix it or clear the field to send.</p>}
+      {partErrors.length > 0 && <p role="alert" className="mt-2 text-xs text-red-500" data-testid="review-partial-error">{partErrors.join(' ')} Fix it or clear the partial take profit to send.</p>}
       {'error' in expiry && <p role="alert" className="mt-2 text-xs text-red-500">{expiry.error} Fix it to send.</p>}
       {canSend
-        ? <button type="button" disabled={engine.busy || !trail.ok || !expiry.ok || !deviation.ok} onClick={() => void send()} className={`mt-3 w-full rounded-md py-2.5 text-sm font-semibold text-white disabled:opacity-60 ${review === 'buy' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'}`} data-testid="confirm-order">{engine.busy ? 'Sending…' : `Confirm ${review === 'buy' ? 'buy' : 'sell'}`}</button>
+        ? <button type="button" disabled={engine.busy || !trail.ok || !expiry.ok || !deviation.ok || partErrors.length > 0} onClick={() => void send()} className={`mt-3 w-full rounded-md py-2.5 text-sm font-semibold text-white disabled:opacity-60 ${review === 'buy' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'}`} data-testid="confirm-order">{engine.busy ? 'Sending…' : `Confirm ${review === 'buy' ? 'buy' : 'sell'}`}</button>
         : <p className="mt-2 flex items-start gap-1.5 text-xs"><LockKeyhole size={13} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />{holdReason} This order was not sent.</p>}
       {engine.error && <p role="alert" className="mt-2 text-xs text-red-500">{engine.error}</p>}
     </div>}
@@ -675,7 +715,7 @@ function EngineTables({ tab, engine, hasAccount }: { tab: Exclude<ToolTab, 'acco
           <td className="term-actions whitespace-nowrap px-3 py-1"><button type="button" aria-expanded={editing === p.id} onClick={() => { setNotice(''); setEditing(editing === p.id ? null : p.id); }} className="mr-1 rounded border px-2 py-0.5 hover:bg-secondary" aria-label={`Edit stop loss, take profit or volume of ${p.symbol} position ${p.id}`}><Pencil size={12} className="inline" /><span className="ml-1 lg:hidden">Edit</span></button>{(() => { const m = pairMarket(engine.status, p.symbol, now); return <button type="button" disabled={engine.busy || !m.open} title={m.open ? undefined : closedSentence(p.symbol, m, now)} onClick={() => accountId && void engine.run(g => g.closePosition(accountId, p.id))} className="rounded border px-2 py-0.5 hover:bg-secondary disabled:opacity-40" aria-label={m.open ? `Close ${p.symbol} position ${p.id}` : `Close ${p.symbol} position ${p.id} (market closed)`}><X size={12} className="inline" /><span className="ml-1 lg:hidden">Close</span></button>; })()}</td>
         </tr>{editing === p.id && <tr className="border-b border-border/60"><td colSpan={headers.length} className="term-full p-0"><PositionEditor position={p} snapshot={snap} engine={engine} hours={pairMarket(engine.status, p.symbol, now)} now={now} onDone={m => { setEditing(null); setNotice(m); }} /></td></tr>}</Fragment>; })}
         {tab === 'orders' && snap?.state.orders.map(o => <Fragment key={o.id}><tr className="border-b border-border/60">
-          <td className={`${cell} term-head font-semibold`}>{o.symbol}</td><td data-label="Ticket" className={cell}>{o.id}</td><td data-label="Placed" className={cell}>{time(o.createdAt)}</td><td data-label="Type" className={cell}>{o.side} {o.type}{(() => { const h = pendingHold(engine.status, o.symbol, now) ?? hedgeHold(engine.snapshot, o); return h ? <span data-testid={`held-${o.id}`} className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[10px] text-amber-700 dark:text-amber-400" title={h.text}>{h.label}</span> : null; })()}{o.ocoWith !== undefined && <span data-testid={`oco-${o.id}`} className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[10px] text-amber-700 dark:text-amber-400" title={`One cancels the other: linked with order ${o.ocoWith}. If either fills, the other is cancelled.`}>OCO {o.ocoWith}</span>}</td><td data-label="Volume" className={cell}>{o.lots.toFixed(2)}</td><td data-label="Price" className={cell}>{px(o.symbol, o.price)}</td><td data-label="S/L" className={cell}>{px(o.symbol, o.stopLoss)}{o.trailingPips !== undefined && <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary" title={`The position gets a ${o.trailingPips}-pip trailing stop when this order fills`}>trail {o.trailingPips}p</span>}</td><td data-label="T/P" className={cell}>{px(o.symbol, o.takeProfit)}</td><td data-label="Expires" className={`${cell} font-sans`} data-testid={`expires-${o.id}`}>{o.expiresAt === undefined ? <span className="text-muted-foreground" title="Good till cancelled">GTC</span> : <span title={expiryLabel(o.expiresAt, now)}>{time(o.expiresAt)} <span className="text-muted-foreground">{o.expiresAt > now ? `in ${untilLabel(o.expiresAt - now)}` : 'due now'}</span></span>}</td>
+          <td className={`${cell} term-head font-semibold`}>{o.symbol}</td><td data-label="Ticket" className={cell}>{o.id}</td><td data-label="Placed" className={cell}>{time(o.createdAt)}</td><td data-label="Type" className={cell}>{o.side} {o.type}{(() => { const h = pendingHold(engine.status, o.symbol, now) ?? hedgeHold(engine.snapshot, o); return h ? <span data-testid={`held-${o.id}`} className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[10px] text-amber-700 dark:text-amber-400" title={h.text}>{h.label}</span> : null; })()}{o.ocoWith !== undefined && <span data-testid={`oco-${o.id}`} className="ml-1 rounded bg-amber-500/15 px-1 font-sans text-[10px] text-amber-700 dark:text-amber-400" title={`One cancels the other: linked with order ${o.ocoWith}. If either fills, the other is cancelled.`}>OCO {o.ocoWith}</span>}</td><td data-label="Volume" className={cell}>{o.lots.toFixed(2)}</td><td data-label="Price" className={cell}>{px(o.symbol, o.price)}</td><td data-label="S/L" className={cell}>{px(o.symbol, o.stopLoss)}{o.trailingPips !== undefined && <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary" title={`The position gets a ${o.trailingPips}-pip trailing stop when this order fills`}>trail {o.trailingPips}p</span>}</td><td data-label="T/P" className={cell}>{px(o.symbol, o.takeProfit)}{o.partialTake && <span data-testid={`order-partial-${o.id}`} className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary" title={`When this order fills, the position closes ${o.partialTake.lots.toFixed(2)} lots at ${px(o.symbol, o.partialTake.price)}${o.partialTake.breakEven ? ', then the stop moves to break-even' : ''}`}>part {o.partialTake.lots.toFixed(2)} @ {px(o.symbol, o.partialTake.price)}</span>}</td><td data-label="Expires" className={`${cell} font-sans`} data-testid={`expires-${o.id}`}>{o.expiresAt === undefined ? <span className="text-muted-foreground" title="Good till cancelled">GTC</span> : <span title={expiryLabel(o.expiresAt, now)}>{time(o.expiresAt)} <span className="text-muted-foreground">{o.expiresAt > now ? `in ${untilLabel(o.expiresAt - now)}` : 'due now'}</span></span>}</td>
           <td className="term-actions whitespace-nowrap px-3 py-1"><button type="button" aria-expanded={editing === o.id} onClick={() => { setNotice(''); setEditing(editing === o.id ? null : o.id); }} className="mr-1 rounded border px-2 py-0.5 hover:bg-secondary" aria-label={`Edit price, stop loss, take profit, trailing stop or expiry of ${o.symbol} order ${o.id}`}><Pencil size={12} /></button><button type="button" disabled={engine.busy} onClick={() => accountId && void engine.run(g => g.cancelOrder(accountId, o.id))} className="rounded border px-2 py-0.5 hover:bg-secondary" aria-label={`Cancel ${o.symbol} order ${o.id}`}><X size={12} className="inline" /><span className="ml-1 lg:hidden">Cancel</span></button></td>
         </tr>{editing === o.id && <tr className="border-b border-border/60"><td colSpan={headers.length} className="term-full p-0"><OrderEditor order={o} snapshot={snap} engine={engine} hours={pairMarket(engine.status, o.symbol, now)} now={now} onDone={m => { setEditing(null); setNotice(m); }} /></td></tr>}</Fragment>)}
         {tab === 'history' && [...(snap?.state.history ?? [])].reverse().map(d => <DealRow key={d.id} d={d} cell={cell} />)}

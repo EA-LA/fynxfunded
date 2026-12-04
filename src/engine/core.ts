@@ -277,11 +277,11 @@ const scaleRisk = (r: EntryRisk, part: number, whole: number): EntryRisk | null 
   return amount > 0 ? { ...r, amount } : null;
 };
 
-function open(state: AccountState, ctx: EngineContext, req: { symbol: string; side: Side; lots: number; stopLoss?: number; takeProfit?: number; trailingPips?: number; clientId?: string }, price: number): Step {
+function open(state: AccountState, ctx: EngineContext, req: { symbol: string; side: Side; lots: number; stopLoss?: number; takeProfit?: number; trailingPips?: number; partialTake?: PartialTakeProfit; clientId?: string }, price: number): Step {
   const s = spec(ctx, req.symbol);
   const fee = commission(s, req.lots);
   const risk = entryRiskFor(s, req.side, req.lots, price, req.stopLoss, req.takeProfit, state.balance, ctx.quotes);
-  const position: Position = { id: ctx.newId("pos"), symbol: req.symbol, side: req.side, lots: req.lots, entryPrice: price, openedAt: ctx.now, stopLoss: req.stopLoss, takeProfit: req.takeProfit, commission: fee, ...(req.trailingPips !== undefined ? { trailingStop: { pips: req.trailingPips } } : {}), ...(req.clientId ? { clientId: req.clientId } : {}), ...(risk ? { entryRisk: risk } : {}) };
+  const position: Position = { id: ctx.newId("pos"), symbol: req.symbol, side: req.side, lots: req.lots, entryPrice: price, openedAt: ctx.now, stopLoss: req.stopLoss, takeProfit: req.takeProfit, commission: fee, ...(req.trailingPips !== undefined ? { trailingStop: { pips: req.trailingPips } } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.clientId ? { clientId: req.clientId } : {}), ...(risk ? { entryRisk: risk } : {}) };
   const day = tradingDayKey(ctx.now, ctx.rules.resetHourUtc);
   const next: AccountState = {
     ...state,
@@ -359,6 +359,7 @@ export function placeOrder(state: AccountState, req: OrderRequest, ctx: EngineCo
       if (moved > req.maxDeviationPips) throw new EngineError("price_moved", `The ${req.symbol} price moved ${moved.toFixed(1)} pips against you (from ${req.expectedPrice.toFixed(s.digits)} to ${price.toFixed(s.digits)}), ${req.maxDeviationPips === 0 ? "and you allowed no move against you" : `more than the ${req.maxDeviationPips.toFixed(1)} pips you allowed`}. Nothing was opened.`);
     }
     checkProtection(req.side, price, req.stopLoss, req.takeProfit);
+    if (req.partialTake !== undefined) checkPartialTake(s, { side: req.side, entryPrice: price, lots: req.lots }, req.partialTake, closingPrice(req.side, q), req.takeProfit);
     assertNewOrderRisk(s, req.side, req.lots, price, req.stopLoss, state.balance, ctx);
     assertExposure(state, { positions: [...state.positions, { lots: req.lots }], orders: state.orders }, ctx.rules);
     return open(state, ctx, req, price);
@@ -367,8 +368,10 @@ export function placeOrder(state: AccountState, req: OrderRequest, ctx: EngineCo
   if (req.price === undefined) throw new EngineError("bad_price", "Pending orders need a price.");
   checkPendingSide(req.side, req.type, req.price, openingPrice(req.side, q));
   checkProtection(req.side, req.price, req.stopLoss, req.takeProfit);
+  // A pending order is checked against its own price; the market reaches it only on the fill.
+  if (req.partialTake !== undefined) checkPartialTake(s, { side: req.side, entryPrice: req.price, lots: req.lots }, req.partialTake, req.price, req.takeProfit);
   assertNewOrderRisk(s, req.side, req.lots, req.price, req.stopLoss, state.balance, ctx);
-  const order: PendingOrder = { id: ctx.newId("ord"), symbol: req.symbol, side: req.side, type: req.type, lots: req.lots, price: req.price, stopLoss: req.stopLoss, takeProfit: req.takeProfit, ...(req.trailingPips !== undefined ? { trailingPips: req.trailingPips } : {}), ...(req.expiresAt !== undefined ? { expiresAt: req.expiresAt } : {}), ...(req.ocoWith !== undefined ? { ocoWith: req.ocoWith } : {}), createdAt: ctx.now, ...(req.clientId ? { clientId: req.clientId } : {}) };
+  const order: PendingOrder = { id: ctx.newId("ord"), symbol: req.symbol, side: req.side, type: req.type, lots: req.lots, price: req.price, stopLoss: req.stopLoss, takeProfit: req.takeProfit, ...(req.trailingPips !== undefined ? { trailingPips: req.trailingPips } : {}), ...(req.partialTake ? { partialTake: cleanPartial(req.partialTake) } : {}), ...(req.expiresAt !== undefined ? { expiresAt: req.expiresAt } : {}), ...(req.ocoWith !== undefined ? { ocoWith: req.ocoWith } : {}), createdAt: ctx.now, ...(req.clientId ? { clientId: req.clientId } : {}) };
   const partner: PendingOrder | null = req.ocoWith === undefined ? null : { ...state.orders.find(o => o.id === req.ocoWith)!, ocoWith: order.id };
   assertExposure(state, { positions: state.positions, orders: [...state.orders.map(o => (partner && o.id === partner.id ? partner : o)), order] }, ctx.rules);
   if (!partner) return { state: { ...state, orders: [...state.orders, order], sequence: state.sequence + 1 }, events: [{ type: "order_placed", order }] };
@@ -498,6 +501,9 @@ export function checkPartialTake(s: InstrumentSpec, p: Pick<Position, "side" | "
   if (takeProfit !== undefined && !beyond(takeProfit, pt.price)) throw new EngineError("bad_partial", `Partial take profit must be before the take profit ${takeProfit}, which closes everything.`);
 }
 
+/** Only the known fields, breakEven only when on (what is stored on orders and positions). */
+const cleanPartial = (pt: PartialTakeProfit): PartialTakeProfit => ({ price: pt.price, lots: pt.lots, ...(pt.breakEven ? { breakEven: true } : {}) });
+
 const samePartial = (a?: PartialTakeProfit, b?: PartialTakeProfit) => (!a && !b) || (!!a && !!b && a.price === b.price && a.lots === b.lots && !!a.breakEven === !!b.breakEven);
 
 /** Whether the closing price has reached a partial take profit level. */
@@ -585,6 +591,12 @@ export interface OrderChange {
    * null removes it, leaving it out keeps it.
    */
   trailingPips?: number | null;
+  /**
+   * Partial take profit the position gets when the order fills (checked
+   * against the order price, volume and take profit); null removes it,
+   * leaving it out keeps it.
+   */
+  partialTake?: PartialTakeProfit | null;
   /** Expiry time (ms since epoch); null makes the order good till cancelled, leaving it out keeps it. */
   expiresAt?: number | null;
   /**
@@ -620,10 +632,17 @@ export function modifyOrder(state: AccountState, orderId: string, change: OrderC
   checkProtection(o.side, price, sl, tp);
   const oco = change.ocoWith === null ? undefined : change.ocoWith ?? o.ocoWith;
   if (change.ocoWith != null && change.ocoWith !== o.ocoWith) checkOcoPartner(state, change.ocoWith, o.id);
-  if (price === o.price && sl === o.stopLoss && tp === o.takeProfit && trail === o.trailingPips && expires === o.expiresAt && oco === o.ocoWith) return { state, events: [] };
+  const partial = change.partialTake === null ? undefined : change.partialTake ?? o.partialTake;
+  // A new partial take profit is fully checked; a kept one must stay valid for a moved price or take profit.
+  if (change.partialTake) checkPartialTake(s, { side: o.side, entryPrice: price, lots: o.lots }, change.partialTake, price, tp);
+  else if (partial && (price !== o.price || tp !== o.takeProfit)) {
+    try { checkPartialTake(s, { side: o.side, entryPrice: price, lots: o.lots }, partial, price, tp); }
+    catch (e) { throw e instanceof EngineError ? new EngineError("bad_partial", `${e.message} Move or remove the order's partial take profit first.`) : e; }
+  }
+  if (price === o.price && sl === o.stopLoss && tp === o.takeProfit && trail === o.trailingPips && expires === o.expiresAt && oco === o.ocoWith && samePartial(partial, o.partialTake)) return { state, events: [] };
   if (price !== o.price || sl !== o.stopLoss) assertChangedRisk(s, o.side, o.lots, { entry: o.price, stopLoss: o.stopLoss }, { entry: price, stopLoss: sl }, state.balance, ctx, "order");
-  const { trailingPips: _oldTrail, expiresAt: _oldExpiry, ocoWith: _oldOco, ...rest } = o;
-  const next: PendingOrder = { ...rest, price, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingPips: trail } : {}), ...(expires !== undefined ? { expiresAt: expires } : {}), ...(oco !== undefined ? { ocoWith: oco } : {}) };
+  const { trailingPips: _oldTrail, expiresAt: _oldExpiry, ocoWith: _oldOco, partialTake: _oldPartial, ...rest } = o;
+  const next: PendingOrder = { ...rest, price, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingPips: trail } : {}), ...(partial ? { partialTake: cleanPartial(partial) } : {}), ...(expires !== undefined ? { expiresAt: expires } : {}), ...(oco !== undefined ? { ocoWith: oco } : {}) };
   let orders = state.orders.map(x => (x.id === o.id ? next : x));
   const partners: PendingOrder[] = [];
   if (oco !== o.ocoWith) {

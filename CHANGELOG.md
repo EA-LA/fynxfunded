@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 06:25 UTC — [autopilot] FYNX Trade: partial take profit straight from the order ticket
+- In the terminal (https://www.fynxfunded.com/trade/access), the order ticket's "More options" now has a "Partial take profit" section: type how many pips in profit and how many lots to close there (or press "Half"), and tick "Then stop to break-even". No need to wait for the trade to open and edit it afterwards.
+- Before sending it shows the exact price on a buy and on a sell, how many lots stay open, and whether the stop moves to break-even; the order review repeats it. Wrong values (past the take profit, the whole volume, a 0.01-lot trade) are explained in plain words and the order is not sent.
+- Works on limit and stop orders too: the waiting order keeps it, the "Pending orders" table shows a "part 0.40 @ 1.08100" tag, and the order's edit panel shows what will happen after the fill (with the dollar amount) and lets you remove it. A changed price or target that would clash with it is caught before saving.
+- Ready for switch-on: part of the trading server's connection contract (documented in docs/ENGINE-READINESS.md) and fully tested (12 new tests); nothing trades until the owner connects the server and enables trading.
+
 ## 2026-12-04 00:25 UTC — [autopilot] FYNX Trade: partial take profit (close part of a trade at a first target)
 - In the terminal (https://www.fynxfunded.com/trade/access), the edit panel of an open trade has a new "Partial take profit" section: type a price and how many lots to close there (or press "Half" and "Halfway to target"), and tick "Then stop to break-even".
 - Before saving it shows exactly what happens: how much that part makes in dollars and pips, how many lots stay open, and that the stop of the rest moves to the entry price. Wrong levels (not in profit, already reached, past the take profit, the whole volume) are explained in plain words and nothing is sent.
