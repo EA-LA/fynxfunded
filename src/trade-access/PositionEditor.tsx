@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Position } from '@/engine/types';
 import type { Snapshot } from '@/engine/venue';
 import { findPair } from './instruments';
-import { closeSidePrice, levelErrors, levelOutcome, parseCloseLots, parseLevel, parseTrailing, partialTakeChange, partialTakeErrors, protectionChange, trailingPreview, type PartialTakeDraft } from './protection';
+import { breakEvenChange, breakEvenErrors, breakEvenPreview, closeSidePrice, levelErrors, parseBreakEven, levelOutcome, parseCloseLots, parseLevel, parseTrailing, partialTakeChange, partialTakeErrors, protectionChange, trailingPreview, type PartialTakeDraft } from './protection';
 import type { EngineHandle } from './useEngine';
 import { closedSentence, type PairMarket } from './market-hours';
 import { editorRiskProblem, tradeRiskFromSnapshot } from './trade-risk';
@@ -16,7 +16,9 @@ const signedPips = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pips`;
  * Shows the dollar result at each level and how a stop compares with the room
  * left before the account's loss limit, switch a trailing stop on or off, and
  * set a partial take profit (close part at a first level, optionally moving
- * the stop of the rest to break-even).
+ * the stop of the rest to break-even), and an automatic break-even (the stop
+ * moves to the entry, plus optional locked pips, once the price is far enough
+ * in profit).
  * The engine validates again on send.
  */
 export default function PositionEditor({ position: p, snapshot, engine, onDone, hours, now = Date.now() }: { position: Position; snapshot: Snapshot; engine: EngineHandle; onDone: (message: string) => void; hours?: PairMarket; now?: number }) {
@@ -29,6 +31,8 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
   const [partPriceText, setPartPrice] = useState(p.partialTake ? p.partialTake.price.toFixed(digits) : '');
   const [partLotsText, setPartLots] = useState(p.partialTake ? p.partialTake.lots.toFixed(2) : '');
   const [partBreakEven, setPartBreakEven] = useState(p.partialTake ? !!p.partialTake.breakEven : true);
+  const [beText, setBe] = useState(p.breakEven ? String(p.breakEven.pips) : '');
+  const [beLockText, setBeLock] = useState(p.breakEven?.lockPips ? String(p.breakEven.lockPips) : '');
   const [closeText, setCloseText] = useState('');
   const [closeError, setCloseError] = useState('');
   const quote = snapshot.quotes[p.symbol];
@@ -45,10 +49,17 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
   const partDraft: PartialTakeDraft | null = !partEmpty && partPrice.ok && partPrice.value !== null && partLots !== null && Number.isFinite(partLots) ? { price: partPrice.value, lots: Math.round(partLots * 100) / 100, breakEven: partBreakEven } : null;
   const partChange = partEmpty ? partialTakeChange(p.partialTake, null) : partDraft ? partialTakeChange(p.partialTake, partDraft) : undefined;
   const partErrors = partEmpty ? [] : 'error' in partPrice ? [partPrice.error] : !partDraft ? ['Partial take profit: type both the price and the volume to close (e.g. 0.50), or clear both.'] : tp.ok ? partialTakeErrors(p.side, p.entryPrice, partChange !== undefined ? closing : undefined, p.lots, tpValue, partDraft, digits) : [];
-  const errors = [...('error' in sl ? [sl.error] : []), ...('error' in tp ? [tp.error] : []), ...('error' in trail ? [trail.error] : []), ...(sl.ok && tp.ok ? levelErrors(p.side, closing, slValue, tpValue, digits) : []), ...partErrors];
-  const change: { stopLoss?: number | null; takeProfit?: number | null; trailingPips?: number | null; partialTake?: PartialTakeDraft | null } = sl.ok && tp.ok && trail.ok ? protectionChange(p, { stopLoss: slValue, takeProfit: tpValue }) : {};
+  // Automatic break-even: a new or changed setting is checked like the engine does; a kept one is left alone.
+  const be = parseBreakEven(beText, beLockText);
+  const beDraft = be.ok ? be.value : null;
+  const beChange = be.ok ? breakEvenChange(p.breakEven, beDraft) : undefined;
+  const beErrors = 'error' in be ? [be.error] : pair && beChange && sl.ok ? breakEvenErrors(pair, p.side, p.entryPrice, closing, { pips: beChange.pips, lockPips: beChange.lockPips ?? 0 }, slValue) : [];
+  const bePreview = pair && beDraft ? breakEvenPreview(pair, p.side, p.entryPrice, beDraft) : null;
+  const errors = [...('error' in sl ? [sl.error] : []), ...('error' in tp ? [tp.error] : []), ...('error' in trail ? [trail.error] : []), ...(sl.ok && tp.ok ? levelErrors(p.side, closing, slValue, tpValue, digits) : []), ...partErrors, ...beErrors];
+  const change: { stopLoss?: number | null; takeProfit?: number | null; trailingPips?: number | null; partialTake?: PartialTakeDraft | null; breakEven?: { pips: number; lockPips?: number } | null } = sl.ok && tp.ok && trail.ok ? protectionChange(p, { stopLoss: slValue, takeProfit: tpValue }) : {};
   if (sl.ok && tp.ok && trail.ok && (p.trailingStop?.pips ?? null) !== trailValue) change.trailingPips = trailValue;
   if (sl.ok && tp.ok && trail.ok && partChange !== undefined) change.partialTake = partChange;
+  if (sl.ok && tp.ok && trail.ok && beChange !== undefined) change.breakEven = beChange;
   const preview = pair && trailValue !== null ? trailingPreview(pair, p.side, p.entryPrice, closing, trailValue, slValue) : null;
   const changed = Object.keys(change).length > 0;
 
@@ -84,7 +95,8 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
     if (errors.length || !changed || closed) return;
     const ok = await engine.run(g => g.modifyPosition(snapshot.state.accountId, p.id, change));
     const partText = partDraft ? `, partial take profit ${partDraft.lots.toFixed(2)} lots at ${partDraft.price.toFixed(digits)}${partDraft.breakEven ? ' then stop to break-even' : ''}` : partEmpty && p.partialTake ? ', partial take profit removed' : '';
-    if (ok) onDone(`${p.symbol} ${p.id}: stop loss ${slValue === null ? 'removed' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'removed' : tpValue.toFixed(digits)}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${partText}.`);
+    const beText2 = beDraft && bePreview ? `, automatic break-even at +${beDraft.pips} pips (stop to ${bePreview.stopAt.toFixed(digits)})` : !beDraft && p.breakEven ? ', automatic break-even off' : '';
+    if (ok) onDone(`${p.symbol} ${p.id}: stop loss ${slValue === null ? 'removed' : slValue.toFixed(digits)}, take profit ${tpValue === null ? 'removed' : tpValue.toFixed(digits)}, trailing stop ${trailValue === null ? 'off' : `${trailValue} pips`}${partText}${beText2}.`);
   };
   const closePart = async () => {
     if (closed) return;
@@ -125,6 +137,26 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
         {trailText && <button type="button" onClick={() => setTrail('')} className="rounded border px-2 py-0.5 hover:bg-secondary">Trailing off</button>}
       </div>
     </div>
+    <fieldset className="min-w-0 md:col-span-2" data-testid="break-even">
+      <legend className="text-muted-foreground">Automatic break-even (move the stop to the entry once in profit)</legend>
+      <div className="mt-1 grid grid-cols-2 gap-2 sm:max-w-sm">
+        <div className="min-w-0">
+          <label htmlFor={`${id}-be`} className="block text-muted-foreground">At profit (pips)</label>
+          <input id={`${id}-be`} inputMode="decimal" value={beText} onChange={e => setBe(e.target.value)} placeholder="Off" aria-describedby={`${id}-be-note`} className={input} />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${id}-bel`} className="block text-muted-foreground">Lock in (pips)</label>
+          <input id={`${id}-bel`} inputMode="decimal" value={beLockText} onChange={e => setBeLock(e.target.value)} placeholder="0" aria-describedby={`${id}-be-note`} className={input} />
+        </div>
+      </div>
+      <p id={`${id}-be-note`} className="mt-1 min-h-4 text-muted-foreground" data-testid="break-even-outcome">{beDraft && bePreview
+        ? <>When the {p.side === 'buy' ? 'bid' : 'ask'} reaches <span className="font-mono text-foreground">{bePreview.triggerAt.toFixed(digits)}</span> ({beDraft.pips} pips in profit), the stop loss moves to <span className="font-mono text-foreground">{bePreview.stopAt.toFixed(digits)}</span> ({beDraft.lockPips ? `entry + ${beDraft.lockPips} pips` : 'the entry'}){pair && beDraft.lockPips > 0 && <>, locking in about <span className="text-emerald-500">{money(levelOutcome(pair, p.side, p.lots, p.entryPrice, bePreview.stopAt, snapshot.quotes).dollars ?? 0)}</span> before commission</>}. It happens once, even with this page closed; until then the stop loss above applies.</>
+        : 'Off. With a profit in pips, the trading server moves your stop loss to the entry once the price gets there, so a winning trade cannot turn into a loss.'}</p>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {[10, 20, 30].map(n => <button key={n} type="button" onClick={() => setBe(String(n))} className="rounded border px-2 py-0.5 hover:bg-secondary" aria-pressed={beDraft?.pips === n}>At +{n} pips</button>)}
+        {(beText || beLockText) && <button type="button" onClick={() => { setBe(''); setBeLock(''); }} className="rounded border px-2 py-0.5 hover:bg-secondary">Break-even off</button>}
+      </div>
+    </fieldset>
     <fieldset className="min-w-0 md:col-span-2" data-testid="partial-take">
       <legend className="text-muted-foreground">Partial take profit (close part at a first target)</legend>
       <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_auto]">
@@ -172,7 +204,7 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
       </div>
     </div>}
     <div className="space-y-1 md:col-span-3" aria-live="polite">
-      {closed && hours && <p data-testid="editor-market-closed" role="note" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-foreground">{closedSentence(p.symbol, hours, now)} You can prepare new levels now; saving and closing unlock when the market opens. Until then this position keeps its current stop loss, take profit, trailing stop and partial take profit.</p>}
+      {closed && hours && <p data-testid="editor-market-closed" role="note" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-foreground">{closedSentence(p.symbol, hours, now)} You can prepare new levels now; saving and closing unlock when the market opens. Until then this position keeps its current stop loss, take profit, trailing stop, partial take profit and automatic break-even.</p>}
       <p className="text-muted-foreground">Current {p.side === 'buy' ? 'bid' : 'ask'} (closing price): <span className="font-mono">{closing === undefined ? 'no price' : closing.toFixed(digits)}</span> · entry <span className="font-mono">{p.entryPrice.toFixed(digits)}</span> · {p.lots.toFixed(2)} lots</p>
       {roomKnown && moreLoss !== null && moreLoss > 0 && <p data-testid="stop-vs-room" className={moreLoss > room ? 'text-red-500' : 'text-muted-foreground'}>From here the stop would cost up to {money(moreLoss)} more; room before the loss limit is {money(room)}.{moreLoss > room ? ' This stop is beyond the loss limit: the account would be stopped out first.' : ''}</p>}
       {errors.map(e => <p key={e} role="alert" className="text-red-500">{e}</p>)}

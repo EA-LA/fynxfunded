@@ -1,5 +1,5 @@
-import { DEVIATION_MAX_PIPS, profitUsd, trailedStop, TRAILING_MAX_PIPS, TRAILING_MIN_PIPS } from "@/engine/core";
-import type { InstrumentSpec, QuoteBook, Side } from "@/engine/types";
+import { BREAK_EVEN_MAX_PIPS, BREAK_EVEN_MIN_PIPS, breakEvenStop, breakEvenTriggerPrice, checkBreakEven, DEVIATION_MAX_PIPS, profitUsd, trailedStop, TRAILING_MAX_PIPS, TRAILING_MIN_PIPS } from "@/engine/core";
+import { EngineError, type BreakEvenTrigger, type InstrumentSpec, type QuoteBook, type Side } from "@/engine/types";
 import { CONTRACT_SIZE, type ForexPair } from "./instruments";
 
 /**
@@ -177,4 +177,49 @@ export function partialTakeChange(current: { price: number; lots: number; breakE
   if (!next) return null;
   if (current && current.price === next.price && current.lots === next.lots && !!current.breakEven === next.breakEven) return undefined;
   return next;
+}
+
+/** Automatic break-even typed in the position editor: trigger and locked pips. */
+export interface BreakEvenDraft { pips: number; lockPips: number }
+
+const PIPS_TEXT = /^\d+(\.\d)?$/;
+
+/**
+ * Reads the editor's "Automatic break-even" fields: the profit in pips that
+ * moves the stop and the pips it locks in (empty = 0). Both empty = off.
+ */
+export function parseBreakEven(triggerText: string, lockText: string): { ok: true; value: BreakEvenDraft | null } | { ok: false; error: string } {
+  const t = triggerText.trim().replace(",", "."), l = lockText.trim().replace(",", ".");
+  if (!t && !l) return { ok: true, value: null };
+  if (!t) return { ok: false, error: "Automatic break-even: type the profit in pips that moves the stop (e.g. 15), or clear both fields." };
+  if (!PIPS_TEXT.test(t)) return { ok: false, error: "Automatic break-even: type the trigger in pips like 15 or 12.5." };
+  if (l && !PIPS_TEXT.test(l)) return { ok: false, error: "Pips to lock in: type a number of pips like 2 or 0.5 (empty = exactly the entry)." };
+  const pips = Number(t), lockPips = l ? Number(l) : 0;
+  if (pips < BREAK_EVEN_MIN_PIPS || pips > BREAK_EVEN_MAX_PIPS) return { ok: false, error: `Automatic break-even triggers between ${BREAK_EVEN_MIN_PIPS} and ${BREAK_EVEN_MAX_PIPS} pips in profit.` };
+  return { ok: true, value: { pips, lockPips } };
+}
+
+const tickOf = (pair: Pick<ForexPair, "pipSize" | "digits">) => ({ pipSize: pair.pipSize, tickSize: Number((10 ** -pair.digits).toFixed(pair.digits)) });
+
+/**
+ * The engine's own checks for a new automatic break-even (lock below the
+ * trigger, not reached yet, improves the stop), as plain messages. Without a
+ * price only the fixed checks run; the server checks again on save.
+ */
+export function breakEvenErrors(pair: Pick<ForexPair, "pipSize" | "digits">, side: Side, entry: number, closing: number | undefined, draft: BreakEvenDraft, stopLoss: number | null): string[] {
+  try { checkBreakEven(tickOf(pair), { side, entryPrice: entry }, draft, closing ?? Number.NaN, stopLoss ?? undefined); return []; }
+  catch (e) { if (e instanceof EngineError) return [e.message]; throw e; }
+}
+
+/** Where an automatic break-even fires (closing price) and where it puts the stop, with the engine's rounding. */
+export function breakEvenPreview(pair: Pick<ForexPair, "pipSize" | "digits">, side: Side, entry: number, draft: BreakEvenTrigger): { triggerAt: number; stopAt: number } {
+  const s = tickOf(pair);
+  return { triggerAt: Number(breakEvenTriggerPrice(s, { side, entryPrice: entry }, draft).toFixed(pair.digits)), stopAt: Number(breakEvenStop(s, { side, entryPrice: entry }, draft).toFixed(pair.digits)) };
+}
+
+/** What to send for the automatic break-even: undefined = unchanged, null = remove, else the new setting. */
+export function breakEvenChange(current: BreakEvenTrigger | undefined, next: BreakEvenDraft | null): BreakEvenTrigger | null | undefined {
+  if (!next) return current ? null : undefined;
+  if (current && current.pips === next.pips && (current.lockPips ?? 0) === next.lockPips) return undefined;
+  return { pips: next.pips, ...(next.lockPips ? { lockPips: next.lockPips } : {}) };
 }

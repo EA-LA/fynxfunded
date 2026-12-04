@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 12:25 UTC — [autopilot] FYNX Trade: automatic break-even on open trades
+- In the terminal (https://www.fynxfunded.com/trade/access), the edit panel of an open trade has a new "Automatic break-even" section: type how many pips in profit should move the stop (or press "At +10 / +20 / +30 pips") and, if you like, how many pips to lock in.
+- Before saving it shows exactly what happens: the price that triggers it, where the stop loss goes and roughly how many dollars that locks in. Values that make no sense (the price is already there, the stop already protects more, a lock bigger than the trigger) are explained in plain words and nothing is sent.
+- The trading server does it on its own, once, the moment the price gets there, even with the page closed; the Positions table shows a "BE +20p" tag and the Journal records the move.
+- Ready for switch-on: part of the trading server's connection contract (documented in docs/ENGINE-READINESS.md) and fully tested (9 new tests); nothing trades until the owner connects the server and enables trading.
+
 ## 2026-12-04 06:25 UTC — [autopilot] FYNX Trade: partial take profit straight from the order ticket
 - In the terminal (https://www.fynxfunded.com/trade/access), the order ticket's "More options" now has a "Partial take profit" section: type how many pips in profit and how many lots to close there (or press "Half"), and tick "Then stop to break-even". No need to wait for the trade to open and edit it afterwards.
 - Before sending it shows the exact price on a buy and on a sell, how many lots stay open, and whether the stop moves to break-even; the order review repeats it. Wrong values (past the take profit, the whole volume, a 0.01-lot trade) are explained in plain words and the order is not sent.

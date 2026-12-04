@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import type {
-  AccountMetrics, AccountState, AlertRequest, CloseReason, DayClose, DayLow, Deal, EngineEvent, EntryRisk, ExpiredOrder, InstrumentSpec, OcoCancelledOrder, OrderRequest, PartialTakeProfit, PendingOrder, Position, NearLimitWarning, NoticeChange, NoticeKind, NoticePrefs, PriceAlert, Quote, QuoteBook, RuleSet, Side, TargetReport, TriggeredAlert,
+  AccountMetrics, AccountState, AlertRequest, BreakEvenTrigger, CloseReason, DayClose, DayLow, Deal, EngineEvent, EntryRisk, ExpiredOrder, InstrumentSpec, OcoCancelledOrder, OrderRequest, PartialTakeProfit, PendingOrder, Position, NearLimitWarning, NoticeChange, NoticeKind, NoticePrefs, PriceAlert, Quote, QuoteBook, RuleSet, Side, TargetReport, TriggeredAlert,
 } from "./types";
 import { EngineError } from "./types";
 import { formatUtc, isMarketOpen, marketState } from "./hours";
@@ -477,7 +477,65 @@ export interface PositionChange {
   trailingPips?: number | null;
   /** Partial take profit (level, lots to close, optional break-even); null removes it. */
   partialTake?: PartialTakeProfit | null;
+  /** Automatic break-even (profit in pips that moves the stop, pips to lock in); null removes it. */
+  breakEven?: BreakEvenTrigger | null;
 }
+
+/** Smallest and largest profit, in pips, that can trigger an automatic break-even. */
+export const BREAK_EVEN_MIN_PIPS = 1;
+export const BREAK_EVEN_MAX_PIPS = 5000;
+
+const tenths = (n: number) => new Decimal(n).times(10).isInteger();
+
+/**
+ * Where an automatic break-even puts the stop loss: the entry plus `lockPips`
+ * towards profit, on the tick (buys round down, sells up, so the stop never
+ * locks in more than asked).
+ */
+export function breakEvenStop(s: Pick<InstrumentSpec, "pipSize" | "tickSize">, p: Pick<Position, "side" | "entryPrice">, be: BreakEvenTrigger): number {
+  const lock = new Decimal(be.lockPips ?? 0).times(s.pipSize);
+  const raw = p.side === "buy" ? new Decimal(p.entryPrice).plus(lock) : new Decimal(p.entryPrice).minus(lock);
+  const ticks = raw.div(s.tickSize);
+  return (p.side === "buy" ? ticks.floor() : ticks.ceil()).times(s.tickSize).toNumber();
+}
+
+/** Closing price (bid for buys, ask for sells) at which an automatic break-even fires. */
+export function breakEvenTriggerPrice(s: Pick<InstrumentSpec, "pipSize">, p: Pick<Position, "side" | "entryPrice">, be: Pick<BreakEvenTrigger, "pips">): number {
+  const d = new Decimal(be.pips).times(s.pipSize);
+  return (p.side === "buy" ? new Decimal(p.entryPrice).plus(d) : new Decimal(p.entryPrice).minus(d)).toNumber();
+}
+
+/** Whether `closing` has reached the automatic break-even trigger. */
+export const breakEvenReached = (s: Pick<InstrumentSpec, "pipSize">, p: Pick<Position, "side" | "entryPrice">, be: Pick<BreakEvenTrigger, "pips">, closing: number) => {
+  const at = breakEvenTriggerPrice(s, p, be);
+  return p.side === "buy" ? closing >= at : closing <= at;
+};
+
+/** Whether a stop loss already sits at or beyond `level` (towards profit). */
+const stopAtOrBeyond = (side: Side, stopLoss: number | undefined, level: number) => stopLoss !== undefined && (side === "buy" ? stopLoss >= level : stopLoss <= level);
+
+/**
+ * Checks a new automatic break-even for a position: trigger 1–5000 pips and
+ * lock 0 to less than the trigger, both in 0.1 pip steps; not reached yet by
+ * the closing price (then the trader moves the stop now); and only when it
+ * would improve the stop loss the position will have.
+ */
+export function checkBreakEven(s: Pick<InstrumentSpec, "pipSize" | "tickSize">, p: Pick<Position, "side" | "entryPrice">, be: BreakEvenTrigger, closing: number, stopLoss: number | undefined) {
+  if (typeof be !== "object" || be === null) throw new EngineError("bad_break_even", "Automatic break-even needs the profit in pips that triggers it.");
+  const { pips, lockPips = 0 } = be;
+  if (typeof pips !== "number" || !Number.isFinite(pips) || pips < BREAK_EVEN_MIN_PIPS || pips > BREAK_EVEN_MAX_PIPS) throw new EngineError("bad_break_even", `Automatic break-even triggers between ${BREAK_EVEN_MIN_PIPS} and ${BREAK_EVEN_MAX_PIPS} pips in profit.`);
+  if (!tenths(pips)) throw new EngineError("bad_break_even", "Automatic break-even goes in steps of 0.1 pips.");
+  if (typeof lockPips !== "number" || !Number.isFinite(lockPips) || lockPips < 0 || !tenths(lockPips)) throw new EngineError("bad_break_even", "Pips to lock in must be 0 or more, in steps of 0.1 pips.");
+  if (lockPips >= pips) throw new EngineError("bad_break_even", `Pips to lock in must be less than the trigger (${pips} pips), or the stop would sit at or beyond the price that moves it.`);
+  if (breakEvenReached(s, p, be, closing)) throw new EngineError("bad_break_even", `The price is already ${pips} pips or more in profit: move the stop loss now instead.`);
+  const level = breakEvenStop(s, p, be);
+  if (stopAtOrBeyond(p.side, stopLoss, level)) throw new EngineError("bad_break_even", `The stop loss ${stopLoss} already locks in at least that; automatic break-even would not move it.`);
+}
+
+/** Only the known fields, lockPips only when above 0 (what is stored on positions). */
+const cleanBreakEven = (be: BreakEvenTrigger): BreakEvenTrigger => ({ pips: be.pips, ...(be.lockPips ? { lockPips: be.lockPips } : {}) });
+
+const sameBreakEven = (a?: BreakEvenTrigger, b?: BreakEvenTrigger) => (!a && !b) || (!!a && !!b && a.pips === b.pips && (a.lockPips ?? 0) === (b.lockPips ?? 0));
 
 /**
  * Checks a partial take profit for a position: a valid price beyond the entry
@@ -548,17 +606,19 @@ export function modifyPosition(state: AccountState, positionId: string, protecti
   const tp = protection.takeProfit === null ? undefined : protection.takeProfit ?? p.takeProfit;
   const trail = protection.trailingPips === null ? undefined : protection.trailingPips ?? p.trailingStop?.pips;
   const partial = protection.partialTake === null ? undefined : protection.partialTake ?? p.partialTake;
+  const be = protection.breakEven === null ? undefined : protection.breakEven ?? p.breakEven;
   checkPrice(s, sl, "Stop loss"); checkPrice(s, tp, "Take profit"); checkTrailing(trail);
   const closing = closingPrice(p.side, executableQuote(ctx, p.symbol));
   checkProtection(p.side, closing, sl, tp);
   // A new partial take profit is fully checked; a kept one only has to stay before a moved take profit.
   if (protection.partialTake) checkPartialTake(s, p, protection.partialTake, closing, tp);
   else if (partial && tp !== undefined && tp !== p.takeProfit && (p.side === "buy" ? tp <= partial.price : tp >= partial.price)) throw new EngineError("bad_partial", `Take profit must be beyond the partial take profit ${partial.price}; move or remove the partial take profit first.`);
-  if (sl === p.stopLoss && tp === p.takeProfit && trail === p.trailingStop?.pips && samePartial(partial, p.partialTake)) return { state, events: [] };
+  if (protection.breakEven) checkBreakEven(s, p, protection.breakEven, closing, sl);
+  if (sl === p.stopLoss && tp === p.takeProfit && trail === p.trailingStop?.pips && samePartial(partial, p.partialTake) && sameBreakEven(be, p.breakEven)) return { state, events: [] };
   if (sl !== p.stopLoss) assertChangedRisk(s, p.side, p.lots, { entry: p.entryPrice, stopLoss: p.stopLoss }, { entry: p.entryPrice, stopLoss: sl }, state.balance, ctx, "trade");
   const next = (x: Position): Position => {
-    const { trailingStop: _old, partialTake: _oldPartial, ...rest } = x;
-    return { ...rest, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingStop: { pips: trail } } : {}), ...(partial ? { partialTake: { price: partial.price, lots: partial.lots, ...(partial.breakEven ? { breakEven: true } : {}) } } : {}) };
+    const { trailingStop: _old, partialTake: _oldPartial, breakEven: _oldBreakEven, ...rest } = x;
+    return { ...rest, stopLoss: sl, takeProfit: tp, ...(trail !== undefined ? { trailingStop: { pips: trail } } : {}), ...(partial ? { partialTake: { price: partial.price, lots: partial.lots, ...(partial.breakEven ? { breakEven: true } : {}) } } : {}), ...(be ? { breakEven: cleanBreakEven(be) } : {}) };
   };
   return { state: { ...state, positions: state.positions.map(x => (x.id === p.id ? next(x) : x)), sequence: state.sequence + 1 }, events: [{ type: "position_modified", positionId }] };
 }
@@ -879,6 +939,21 @@ export function tick(state: AccountState, ctx: EngineContext): Step {
       current = { ...current, positions: current.positions.map(x => (x.id === p.id ? { ...rest, ...(moveStop ? { stopLoss: left.entryPrice } : {}) } : x)), sequence: current.sequence + 1 };
       if (moveStop) events.push({ type: "stop_to_break_even", positionId: p.id, stopLoss: left.entryPrice, ...(left.stopLoss !== undefined ? { previousStopLoss: left.stopLoss } : {}) });
     }
+  }
+
+  // Automatic break-even: once the price is the trigger distance in profit the
+  // stop moves to the entry (plus the locked pips), once; the setting goes
+  // either way (a stop already at or beyond that level is left alone).
+  for (const p of current.positions) {
+    if (!p.breakEven) continue;
+    const q = ctx.quotes[p.symbol], s = ctx.specs[p.symbol];
+    if (!q || !s || ctx.now - q.time > ctx.maxQuoteAgeMs || !tradable(p.symbol)) continue;
+    if (!breakEvenReached(s, p, p.breakEven, closingPrice(p.side, q))) continue;
+    const level = breakEvenStop(s, p, p.breakEven);
+    const move = !stopAtOrBeyond(p.side, p.stopLoss, level);
+    const { breakEven: _done, ...rest } = p;
+    current = { ...current, positions: current.positions.map(x => (x.id === p.id ? { ...rest, ...(move ? { stopLoss: level } : {}) } : x)), sequence: current.sequence + 1 };
+    if (move) events.push({ type: "stop_to_break_even", positionId: p.id, stopLoss: level, ...(p.stopLoss !== undefined ? { previousStopLoss: p.stopLoss } : {}), by: "trigger" });
   }
 
   // Trailing stops follow the price that was just checked; a trailed stop is

@@ -1,6 +1,6 @@
 import type { LocalVenue, Snapshot } from "./venue";
 import type { OrderChange, PositionChange } from "./core";
-import type { AlertRequest, NoticeChange, OrderRequest, PartialTakeProfit } from "./types";
+import type { AlertRequest, NoticeChange, BreakEvenTrigger, OrderRequest, PartialTakeProfit } from "./types";
 import { NEAR_LIMIT_MAX_PERCENT, NEAR_LIMIT_MIN_PERCENT, NOTICE_KINDS } from "./core";
 import { EngineError } from "./types";
 import { requestClass, type RequestLimiter } from "./rate-limit";
@@ -159,13 +159,22 @@ function parsePartialTake(v: unknown): PartialTakeProfit {
   return { price: num(v.price, "partialTake.price", false)!, lots: num(v.lots, "partialTake.lots", false)!, ...(v.breakEven ? { breakEven: true } : {}) };
 }
 
+/** Strictly reads an automatic break-even: { pips, lockPips? } (the engine checks the values). */
+function parseBreakEven(v: unknown): BreakEvenTrigger {
+  if (!isObject(v)) throw new EngineError("bad_request", "breakEven must be an object { pips, lockPips? } or null.");
+  const extra = Object.keys(v).filter(k => !["pips", "lockPips"].includes(k));
+  if (extra.length) throw new EngineError("bad_request", `Unknown field in breakEven: ${extra.join(", ")}.`);
+  const lock = num(v.lockPips, "breakEven.lockPips");
+  return { pips: num(v.pips, "breakEven.pips", false)!, ...(lock !== undefined ? { lockPips: lock } : {}) };
+}
+
 /** An order id sent as a link target: a short string without spaces. */
 function orderId(v: unknown): string {
   if (typeof v !== "string" || !/^[A-Za-z0-9_:.-]{1,100}$/.test(v)) throw new EngineError("bad_request", "ocoWith must be the id of a pending order.");
   return v;
 }
 
-function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit" | "trailingPips" | "expiresAt" | "ocoWith" | "partialTake")[]): OrderChange & PositionChange {
+function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit" | "trailingPips" | "expiresAt" | "ocoWith" | "partialTake" | "breakEven")[]): OrderChange & PositionChange {
   if (!isObject(body)) throw new EngineError("bad_request", "The change must be a JSON object.");
   const extra = Object.keys(body).filter(k => !(fields as string[]).includes(k));
   if (extra.length) throw new EngineError("bad_request", `Unknown field: ${extra.join(", ")}.`);
@@ -177,6 +186,7 @@ function parseChange(body: unknown, fields: ("price" | "stopLoss" | "takeProfit"
   if ("expiresAt" in body) out.expiresAt = level(body.expiresAt, "expiresAt");
   if ("ocoWith" in body) out.ocoWith = body.ocoWith === null ? null : orderId(body.ocoWith);
   if ("partialTake" in body) out.partialTake = body.partialTake === null ? null : parsePartialTake(body.partialTake);
+  if ("breakEven" in body) out.breakEven = body.breakEven === null ? null : parseBreakEven(body.breakEven);
   if (!Object.keys(out).length) throw new EngineError("bad_request", "Nothing to change.");
   return out;
 }
@@ -319,10 +329,10 @@ export async function handleEngineRequest(req: HostRequest, opts: HostOptions): 
     }
     if (collection === "positions" && itemId && !action) {
       if (method !== "PATCH") return fail("method_not_allowed", "Use PATCH.");
-      const change = parseChange(req.body, ["stopLoss", "takeProfit", "trailingPips", "partialTake"]);
+      const change = parseChange(req.body, ["stopLoss", "takeProfit", "trailingPips", "partialTake", "breakEven"]);
       await needsTrading();
-      const { stopLoss, takeProfit, trailingPips, partialTake } = change;
-      return ok(await opts.venue.modify(accountId, itemId, { ...("stopLoss" in change ? { stopLoss } : {}), ...("takeProfit" in change ? { takeProfit } : {}), ...("trailingPips" in change ? { trailingPips } : {}), ...("partialTake" in change ? { partialTake } : {}) }));
+      const { stopLoss, takeProfit, trailingPips, partialTake, breakEven } = change;
+      return ok(await opts.venue.modify(accountId, itemId, { ...("stopLoss" in change ? { stopLoss } : {}), ...("takeProfit" in change ? { takeProfit } : {}), ...("trailingPips" in change ? { trailingPips } : {}), ...("partialTake" in change ? { partialTake } : {}), ...("breakEven" in change ? { breakEven } : {}) }));
     }
     return fail("not_found", "Unknown address.");
   } catch (e) {

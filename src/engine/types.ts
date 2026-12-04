@@ -145,6 +145,28 @@ export interface Position {
    * `partial_take_profit`) and keeps the rest open. Missing = off.
    */
   partialTake?: PartialTakeProfit;
+  /**
+   * Automatic break-even: once the closing price is `pips` in profit, the
+   * stop loss moves to the entry (plus `lockPips` in profit) once, then this
+   * setting is removed. Missing = off.
+   */
+  breakEven?: BreakEvenTrigger;
+}
+
+/**
+ * Automatic break-even of an open position. It fires once, on the first
+ * fresh, tradable closing price (bid for buys, ask for sells) at least `pips`
+ * beyond the entry, on the server's timer step, so it works with the terminal
+ * closed: the stop loss moves to the entry price plus `lockPips` towards
+ * profit (rounded to the tick away from the price), only if that improves the
+ * current stop, and the setting is removed either way. Hitting that stop
+ * closes the position as `stop_loss`.
+ */
+export interface BreakEvenTrigger {
+  /** Profit in pips that triggers the move (0.1 pip steps, BREAK_EVEN_MIN_PIPS–BREAK_EVEN_MAX_PIPS). */
+  pips: number;
+  /** Pips of profit the moved stop locks in (0 = exactly the entry; less than `pips`). */
+  lockPips?: number;
 }
 
 /**
@@ -599,8 +621,12 @@ export type EngineEvent =
   | { type: "order_expired"; order: ExpiredOrder }
   | { type: "position_modified"; positionId: string }
   | { type: "stop_trailed"; positionId: string; stopLoss: number; previousStopLoss?: number }
-  /** Partial take profit fired with `breakEven`: the stop loss of the lots left moved to the entry price. */
-  | { type: "stop_to_break_even"; positionId: string; stopLoss: number; previousStopLoss?: number }
+  /**
+   * The stop loss moved to break-even: by a partial take profit fired with
+   * `breakEven` (the lots left, to the entry price), or with `by: "trigger"`
+   * by the position's automatic break-even (entry plus its lock pips).
+   */
+  | { type: "stop_to_break_even"; positionId: string; stopLoss: number; previousStopLoss?: number; by?: "trigger" }
   | { type: "position_closed"; deal: Deal }
   | { type: "account_breached"; reason: CloseReason }
   | { type: "target_reached" }
