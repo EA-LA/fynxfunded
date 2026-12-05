@@ -109,7 +109,7 @@ export function checkPayoutReadiness(input: ReadinessInput, now: Date): Readines
           ? { state: "met" as const, detail: `Your ${estimate.splitPercent}% share of ${usd(estimate.profit)} is about ${usd(estimate.traderShare)}.` }
           : {
               state: "missing" as const,
-              detail: `Your ${estimate.splitPercent}% share is about ${usd(estimate.traderShare)}. You need about ${usd(estimate.profitForMinimum)} net profit to reach ${usd(MINIMUM_PAYOUT_USD)}.`,
+              detail: `Your ${estimate.splitPercent}% share is about ${usd(estimate.traderShare)}. You need about ${usd(estimate.profitForMinimum)} net profit to reach ${usd(MINIMUM_PAYOUT_USD)}${profit !== 0 && profit < estimate.profitForMinimum ? `: about ${usd(Math.round((estimate.profitForMinimum - profit) * 100) / 100)} more than the ${usd(profit)} counted now` : ""}.`,
             }),
     },
   ];

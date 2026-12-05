@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-05 04:30 UTC — [autopilot] Dashboard: payout history, correct verification status, clearer amounts
+
+- Payouts page (https://www.fynxfunded.com/dashboard/payouts): your payout requests are now listed in a new "Payout history" card: total paid out, what is in review, the last payout date, and one line per request (date, account, method, amount, paid-on date, status). Before, the page said "No payout data" even when payouts existed.
+- The same page no longer says "KYC Verification Required" to traders who are already verified; it says "Identity verified", or shows the reason and a "Verify now" button.
+- Payout readiness: when an account is below zero, it now says how much more profit is really needed for the $50 minimum (before, it only gave the small figure).
+- Objectives (https://www.fynxfunded.com/dashboard/objectives) and the terminal: amounts from the trading server read "$4,037.50" instead of "4037.50 USD"; the risk planner shows "$1,000.00" instead of "$1000.00".
+- Dashboard home (https://www.fynxfunded.com/dashboard): the "FYNX Trade terminal" shortcut opens that very account when it is a FYNX Trade account.
+- Ready for switch-on: a private preview of the whole signed-in dashboard with example data and a simulated trading engine, used to check every page on phone and desktop (steps in docs/ENGINE-READINESS.md); it is never part of the live website.
+
 ## 2026-12-05 00:20 UTC — [autopilot] FYNX Trade: presets for pending orders, and a warning for prices on the wrong side
 
 - Order presets in the terminal can now also remember a pending order: buy or sell, limit or stop, how many pips away from the live price, and how long it stays (until cancelled, until the trading day ends, or a number of hours). Example: "Dip buy" = buy limit 15 pips below the price, stop loss 20 pips, until the day ends.

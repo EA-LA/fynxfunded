@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Radio } from "lucide-react";
 import GlossaryTip from "@/components/GlossaryTip";
 import { liveObjectives, type ObjectiveState } from "@/lib/liveObjectives";
+import { readableUsd } from "@/lib/engineText";
 import { publicAccountReference } from "@/lib/publicReferences";
 import { engineLabel, useEngine } from "@/trade-access/useEngine";
 import { liveAccountSummary } from "@/trade-access/live-account";
@@ -95,7 +96,7 @@ export default function LiveObjectivesCard({ challenges, accounts, gateway }: { 
         </ul>
         {snapshot?.report && current.challenge.status === "active" && view.tone !== "bad" && !view.rows.some(r => r.state === "broken") &&
           <LivePacePanel key={current.accountId} report={snapshot.report} accountSize={current.challenge.accountSize} dailyAllowance={liveAccountSummary(snapshot, current.challenge.accountSize).dailyLoss.allowance} />}
-        {view.missing.length > 0 && view.tone !== "bad" && <div className="text-xs leading-5" data-testid="live-objectives-missing"><p className="font-semibold">Still needed for the target</p><ul className="mt-1 list-disc pl-5 text-muted-foreground">{view.missing.map(m => <li key={m}>{m}</li>)}</ul></div>}
+        {view.missing.length > 0 && view.tone !== "bad" && <div className="text-xs leading-5" data-testid="live-objectives-missing"><p className="font-semibold">Still needed for the target</p><ul className="mt-1 list-disc pl-5 text-muted-foreground">{view.missing.map(m => <li key={m}>{readableUsd(m)}</li>)}</ul></div>}
       </>}
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
       <Link to={terminal} className="underline-offset-4 hover:underline">Open FYNX Trade</Link>

@@ -208,14 +208,17 @@ function StatusSummary({ counts }: { counts: ReturnType<typeof statusCounts> }) 
   );
 }
 
-function AccountTools({ challenge }: { challenge: Challenge }) {
+function AccountTools({ challenge, tradeAccountId = null }: { challenge: Challenge; tradeAccountId?: string | null }) {
   const funded = challenge.status === "funded";
   const tools = [
     { to: `/dashboard/accounts/${challenge.challengeId}`, label: "Account workspace", hint: "Balance, trades and rule checks" },
     funded
       ? { to: "/dashboard/payouts", label: "Payouts", hint: "Readiness check and payout requests" }
       : { to: "/dashboard/objectives", label: "Objectives", hint: "Target, loss limits and trading days" },
-    { to: "/trade/access", label: "FYNX Trade terminal", hint: "Charts, order ticket and positions" },
+    // Opens this account straight away when it runs on FYNX Trade.
+    tradeAccountId
+      ? { to: `/trade/access?account=${encodeURIComponent(tradeAccountId)}`, label: "FYNX Trade terminal", hint: "This account's charts, order ticket and positions" }
+      : { to: "/trade/access", label: "FYNX Trade terminal", hint: "Charts, order ticket and positions" },
     { to: "/dashboard/analytics", label: "Analytics", hint: "Win rate, best and worst days" },
   ];
   return (
@@ -269,7 +272,7 @@ function ActiveDashboard({ challenge, account, liveData, tradeAccountId }: { cha
 
       {tradeAccountId && <HomeLiveAccount data={liveData} accountId={tradeAccountId} startingBalance={challenge.accountSize} />}
 
-      <AccountTools challenge={challenge} />
+      <AccountTools challenge={challenge} tradeAccountId={tradeAccountId} />
 
       <AccountPlanCard challenge={challenge} />
 

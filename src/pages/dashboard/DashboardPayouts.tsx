@@ -11,6 +11,7 @@ import { dataService } from "@/services/database";
 import { fundedSplits } from "@/lib/fundedSplit";
 import FundedSplitCard from "@/components/FundedSplitCard";
 import AccountPayoutReadiness from "@/components/AccountPayoutReadiness";
+import PayoutHistoryCard from "@/components/PayoutHistoryCard";
 import type { TradingGateway } from "@/engine/gateway";
 import type { TradingAccount } from "@/services/types";
 
@@ -86,18 +87,19 @@ export default function DashboardPayouts({ gateway }: { gateway?: TradingGateway
           <p className="text-sm text-muted-foreground mt-1">Request payouts and view history.</p>
         </div>
 
-        {/* KYC Requirement */}
-        <div className="premium-card border border-border">
+        {/* Identity verification: the trader's own status (was always "required", even once verified) */}
+        <div className="premium-card border border-border" data-testid="payout-kyc">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-secondary flex items-center justify-center shrink-0">
-              <ShieldAlert size={20} className="text-muted-foreground" />
+              {isVerified ? <CheckCircle2 size={20} className="text-foreground" /> : <ShieldAlert size={20} className="text-muted-foreground" />}
             </div>
-            <div>
-              <h3 className="text-sm font-semibold">KYC Verification Required</h3>
+            <div className="flex-1">
+              <h3 className="text-sm font-semibold">{isVerified ? "Identity verified" : "KYC Verification Required"}</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Identity verification must be completed before any payout can be requested.
+                {isVerified ? "Your identity verification is complete, so it won't hold up a payout request." : kycReason || "Identity verification must be completed before any payout can be requested."}
               </p>
             </div>
+            {!isVerified && user && <Link to="/verification" className="shrink-0 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90">Verify now</Link>}
           </div>
         </div>
 
@@ -120,11 +122,15 @@ export default function DashboardPayouts({ gateway }: { gateway?: TradingGateway
 
         {readiness}
 
-        <EmptyState
-          icon={<Wallet size={24} />}
-          title="No payout data"
-          description="Payout information will be available once you have a funded account and meet eligibility requirements."
-        />
+        {payoutHistory.length > 0 ? <PayoutHistoryCard payouts={payoutHistory} challenges={challenges} /> : (
+          <EmptyState
+            icon={<Wallet size={24} />}
+            title={hasFunded ? "No payout requests yet" : "No payout data"}
+            description={hasFunded
+              ? "Your payout requests will be listed here once you send one. Requests open the 1st–3rd and 16th–18th of each month (UTC)."
+              : "Payout information will be available once you have a funded account and meet eligibility requirements."}
+          />
+        )}
       </div>
     );
   }
@@ -275,37 +281,7 @@ export default function DashboardPayouts({ gateway }: { gateway?: TradingGateway
       </div>
 
       {/* History — from service */}
-      {payoutHistory.length > 0 && (
-        <div className="premium-card">
-          <h3 className="text-sm font-semibold mb-4">Payout History</h3>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="text-left py-3 font-medium text-muted-foreground text-xs">ID</th>
-                <th className="text-left py-3 font-medium text-muted-foreground text-xs">Date</th>
-                <th className="text-left py-3 font-medium text-muted-foreground text-xs">Method</th>
-                <th className="text-right py-3 font-medium text-muted-foreground text-xs">Amount</th>
-                <th className="text-right py-3 font-medium text-muted-foreground text-xs">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {payoutHistory.map((p) => (
-                <tr key={p.payoutId}>
-                  <td className="py-3 font-medium font-mono text-xs">{p.payoutId}</td>
-                  <td className="py-3 text-muted-foreground">{new Date(p.requestedAt).toLocaleDateString()}</td>
-                  <td className="py-3 text-muted-foreground">{p.method}</td>
-                  <td className="py-3 text-right font-medium">${p.amount.toLocaleString()}</td>
-                  <td className="py-3 text-right">
-                    <span className={`text-xs px-2 py-0.5 rounded font-medium ${statusClasses[p.status] || "bg-secondary"}`}>
-                      {p.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <PayoutHistoryCard payouts={payoutHistory} challenges={challenges} />
 
       {/* Legacy payout history from useTradingData (if populated by backend later) */}
       {payout.history.length > 0 && payoutHistory.length === 0 && (

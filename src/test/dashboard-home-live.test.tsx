@@ -39,6 +39,8 @@ describe("dashboard home live figures", () => {
     expect(within(card).getByTestId("home-live-engine")).toHaveTextContent("Engine not connected");
     expect(within(card).queryByTestId("account-live")).toBeNull();
     expect(within(card).getByRole("link", { name: "Open FYNX Trade" })).toHaveAttribute("href", "/trade/access?account=acc-f1");
+    // The shortcut opens this account in the terminal, not just the terminal.
+    expect(within(screen.getByTestId("account-tools")).getByRole("link", { name: /FYNX Trade terminal/ })).toHaveAttribute("href", "/trade/access?account=acc-f1");
   });
 
   it("shows no live card for an account on another platform and makes no engine calls", async () => {
@@ -47,6 +49,7 @@ describe("dashboard home live figures", () => {
     render(<MemoryRouter><DashboardOverview gateway={gw} /></MemoryRouter>);
     await screen.findByTestId("account-tools");
     expect(screen.queryByTestId("home-live")).toBeNull();
+    expect(within(screen.getByTestId("account-tools")).getByRole("link", { name: /FYNX Trade terminal/ })).toHaveAttribute("href", "/trade/access");
     expect(spy).not.toHaveBeenCalled();
   });
 
