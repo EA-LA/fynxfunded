@@ -227,7 +227,10 @@ Prioritized, page by page. One to three focused changes per run. Safety: no chan
 - [x] Fixed: payout readiness (dashboard and /payouts#readiness) said "You need about $55.56 net profit" when the trader was $1,291 down; it now adds how much more that is than the profit counted now (2026-12-05)
 - [x] Fixed: Objectives "Still needed for the target" and the terminal target panel showed trading-server amounts as "4037.50 USD"; now "$4,037.50" (`readableUsd`); risk planner showed "$1000.00", now "$1,000.00" (2026-12-05)
 - [x] Dashboard home: the "FYNX Trade terminal" shortcut opens that account in the terminal when it runs on FYNX Trade (2026-12-05)
-- [ ] Trades page on phones: the 14-column table scrolls sideways inside its box; turn it into cards like the terminal's History tab
+- [x] Trades page on phones: one card per trade (P/L, pips, result in R, open/close times, volume, duration, risk, R:R, result, how it closed, session) instead of the sideways-scrolling table; a "Sort trades" menu replaces the column headers; 20 cards at a time with "Show more"; 2-column summary tiles; amounts with thousands separators (2026-12-05)
+- [x] Trades page: "Last 7 days / Last 30 days" period filter (same calendar-day windows as Analytics); totals and CSV export follow it (2026-12-05)
+- [ ] Trades page: tap a card/row to open a trade detail sheet (entry/exit price, SL/TP at close, commission and swap) once the ledger records carry those fields
+- Engine readiness check (2026-12-05): every engine item in this file that does not need the owner or the price provider is done; the open ones are the provider's holiday calendar (line "Engine: enter the price provider's published holiday calendar") and fill-or-cancel market orders (broker decision)
 - [ ] Walk the remaining signed-in pages (Billing, Certificates, Learning, Settings, Support) with richer example records in the dashboard preview
 - [x] Fixed: account analysis said "1 closed trades" (2026-11-05)
 - [x] Fixed: Profit factor showed the word "Infinity" when an account had no losing trades (Analytics and Account MetriX); now "No losses yet" (2026-11-06)

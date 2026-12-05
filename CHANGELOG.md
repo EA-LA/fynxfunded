@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-05 08:30 UTC — [autopilot] Trades page: easy-to-read trade cards on phones, and a "last 7 / 30 days" filter
+
+- On a phone, the Trades page (https://www.fynxfunded.com/dashboard/trades) no longer shows a wide table you had to scroll sideways. Each trade is now its own card: pair, buy/sell, profit or loss, pips, result in R, when it opened and closed, volume, how long it lasted, risk, risk-to-reward, win/loss, how it was closed and the market session.
+- Phones also get a "Sort" menu (newest, oldest, biggest profit, biggest loss, largest volume, pair A–Z) and show 20 trades at a time with a "Show more" button, so long histories stay quick to scroll.
+- New "Last 7 days / Last 30 days" filter on phones and computers. The totals at the top and the CSV export follow it.
+- Amounts now read "+$3,259.96" instead of "+$3259.96", and the four summary boxes sit two per row on phones instead of filling a whole screen.
+- Ready for switch-on: the page fills itself from the verified trade records as soon as trading data is connected; with no trades it still says so honestly.
+
 ## 2026-12-05 04:30 UTC — [autopilot] Dashboard: payout history, correct verification status, clearer amounts
 
 - Payouts page (https://www.fynxfunded.com/dashboard/payouts): your payout requests are now listed in a new "Payout history" card: total paid out, what is in review, the last payout date, and one line per request (date, account, method, amount, paid-on date, status). Before, the page said "No payout data" even when payouts existed.

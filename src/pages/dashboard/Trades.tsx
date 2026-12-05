@@ -1,24 +1,64 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTradingData } from "@/hooks/use-trading-data";
 import { Search, Download, ListX, Radio, ShieldCheck, ArrowUpDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { formatTradeTime, readTimeZoneMode, saveTimeZoneMode, timeZoneLabel, type TimeZoneMode } from "@/lib/tradeTiming";
 import TimeZoneToggle from "@/components/analytics/TimeZoneToggle";
 import GlossaryTip from "@/components/GlossaryTip";
-import { DEFAULT_SORT, EMPTY_FILTERS, filterTrades, hasActiveFilters, nextSort, sortTrades, summarizeTrades, type JournalFilters, type JournalSort, type SortKey } from "@/lib/tradeJournal";
+import { DEFAULT_SORT, EMPTY_FILTERS, PHONE_SORTS, filterTrades, hasActiveFilters, nextSort, phoneSortId, sortTrades, summarizeTrades, type JournalFilters, type JournalSort, type SortKey } from "@/lib/tradeJournal";
+import { useIsMobile } from "@/hooks/use-mobile";
+import type { Trade } from "@/lib/tradingData";
 
 const formatR = (r: number) => `${r > 0 ? "+" : r < 0 ? "-" : ""}${Math.abs(r).toFixed(2)}R`;
-const signedUsd = (n: number) => `${n >= 0 ? "+" : "-"}$${Math.abs(n).toFixed(2)}`;
+const signedUsd = (n: number) => `${n >= 0 ? "+" : "-"}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Glossary entry behind column headers and summary labels ("?" button beside them). */
 const COLUMN_TERMS: Record<string, string> = { Lots: "lot", Pips: "pip", "Risk %": "risk-per-trade", "R:R": "risk-reward", Session: "sessions", "Win rate": "win-rate", Volume: "lot" };
+/** One closed trade as a card: used on phones instead of the 13-column table. */
+function TradeCard({ t, zone }: { t: Trade; zone: TimeZoneMode }) {
+  const detail = (label: string, value: ReactNode, term?: string) => (
+    <div className="min-w-0"><dt className="flex items-center gap-0.5 text-[11px] text-muted-foreground">{label}{term && <GlossaryTip term={term} />}</dt><dd className="mt-0.5 truncate text-sm tabular-nums">{value}</dd></div>
+  );
+  return (
+    <li className="premium-card !p-4" data-testid="trade-card" aria-label={`${t.type} ${t.symbol}, ${t.result}, ${signedUsd(t.pnl)}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-2 font-semibold"><span>{t.symbol}</span><span className={`rounded px-2 py-0.5 text-xs font-medium bg-secondary ${t.type === "Sell" ? "text-muted-foreground" : ""}`}>{t.type}</span></p>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{t.id}{t.platform ? ` · ${t.platform}` : ""}</p>
+        </div>
+        <div className="shrink-0 text-right">
+          <p className={`text-lg font-bold tabular-nums ${t.pnl >= 0 ? "" : "text-muted-foreground"}`}>{signedUsd(t.pnl)}</p>
+          <p className="text-xs text-muted-foreground tabular-nums">{t.pips >= 0 ? "+" : ""}{t.pips} pips{t.rMultiple != null ? ` · ${formatR(t.rMultiple)}` : ""}</p>
+        </div>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border pt-3">
+        {detail("Opened", <time dateTime={t.openTime || undefined}>{formatTradeTime(t.openTime, zone)}</time>)}
+        {detail("Closed", <time dateTime={t.closeTime || undefined}>{formatTradeTime(t.closeTime, zone)}</time>)}
+        {detail("Volume", `${t.lots} lots`, "lot")}
+        {detail("Duration", t.duration || "—")}
+        {detail("Risk", t.riskPercent === null ? "Not recorded" : `${t.riskPercent.toFixed(1)}%`, "risk-per-trade")}
+        {detail("R:R", t.rr === null ? "Not recorded" : t.rr.toFixed(1), "risk-reward")}
+      </dl>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className={`rounded px-2 py-0.5 font-medium bg-secondary ${t.result === "Win" ? "" : "text-muted-foreground"}`}>{t.result}</span>
+        {t.closedBy && <span className="text-muted-foreground">{t.closedBy}</span>}
+        <span className="ml-auto text-muted-foreground">{t.session} session</span>
+      </div>
+    </li>
+  );
+}
+
+/** Cards shown at a time on phones; "Show more" adds the next batch. */
+const PHONE_PAGE = 20;
 const selectClass = "bg-card border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-foreground/30";
 
 export default function Trades() {
   const data = useTradingData(); const { hasTrades, trades } = data;
+  const phone = useIsMobile();
+  const [phoneLimit, setPhoneLimit] = useState(PHONE_PAGE);
   const [filters, setFilters] = useState<JournalFilters>(EMPTY_FILTERS);
   const [sort, setSort] = useState<JournalSort>(DEFAULT_SORT);
   const [zone, setZoneState] = useState<TimeZoneMode>(readTimeZoneMode);
   const setZone = (m: TimeZoneMode) => { setZoneState(m); saveTimeZoneMode(m); };
-  const setFilter = <K extends keyof JournalFilters>(key: K, value: JournalFilters[K]) => setFilters(f => ({ ...f, [key]: value }));
+  const setFilter = <K extends keyof JournalFilters>(key: K, value: JournalFilters[K]) => { setFilters(f => ({ ...f, [key]: value })); setPhoneLimit(PHONE_PAGE); };
 
   const filtering = hasActiveFilters(filters);
   const filtered = useMemo(() => sortTrades(filterTrades(trades, filters), sort), [trades, filters, sort]);
@@ -52,8 +92,8 @@ export default function Trades() {
       </div>
 
       {data.loading && <p role="status">Loading trading records…</p>}{data.error && <p role="alert">{data.error}</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[["Trades",filtering?`${summary.count} of ${trades.length}`:summary.count],["Net P/L",signedUsd(summary.netPnl)],["Win rate",`${summary.winRate.toFixed(1)}%`],["Volume",`${summary.volume.toFixed(2)} lots`]].map(([k,v])=><div className="premium-card" key={k}><p className="flex items-center gap-1 text-xs text-muted-foreground">{k}{COLUMN_TERMS[String(k)]&&<GlossaryTip term={COLUMN_TERMS[String(k)]}/>}{filtering&&<span>· filtered</span>}</p><p className="mt-2 text-2xl font-bold">{v}</p></div>)}</div>
-      {summary.count>0&&<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="journal-breakdown">{[["Wins / losses / breakeven",`${summary.wins} / ${summary.losses} / ${summary.breakeven}`],["Average win",summary.wins?signedUsd(summary.averageWin):"—"],["Average loss",summary.losses?signedUsd(summary.averageLoss):"—"],["Largest win / loss",`${summary.wins?signedUsd(summary.largestWin):"—"} / ${summary.losses?signedUsd(summary.largestLoss):"—"}`]].map(([k,v])=><div className="rounded-lg bg-secondary/50 px-4 py-3" key={k}><p className="text-xs text-muted-foreground">{k}</p><p className="mt-1 text-sm font-semibold tabular-nums">{v}</p></div>)}</div>}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[["Trades",filtering?`${summary.count} of ${trades.length}`:summary.count],["Net P/L",signedUsd(summary.netPnl)],["Win rate",`${summary.winRate.toFixed(1)}%`],["Volume",`${summary.volume.toFixed(2)} lots`]].map(([k,v])=><div className="premium-card" key={k}><p className="flex items-center gap-1 text-xs text-muted-foreground">{k}{COLUMN_TERMS[String(k)]&&<GlossaryTip term={COLUMN_TERMS[String(k)]}/>}{filtering&&<span>· filtered</span>}</p><p className="mt-2 text-xl font-bold tabular-nums sm:text-2xl">{v}</p></div>)}</div>
+      {summary.count>0&&<div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="journal-breakdown">{[["Wins / losses / breakeven",`${summary.wins} / ${summary.losses} / ${summary.breakeven}`],["Average win",summary.wins?signedUsd(summary.averageWin):"—"],["Average loss",summary.losses?signedUsd(summary.averageLoss):"—"],["Largest win / loss",`${summary.wins?signedUsd(summary.largestWin):"—"} / ${summary.losses?signedUsd(summary.largestLoss):"—"}`]].map(([k,v])=><div className="rounded-lg bg-secondary/50 px-4 py-3" key={k}><p className="text-xs text-muted-foreground">{k}</p><p className="mt-1 text-sm font-semibold tabular-nums">{v}</p></div>)}</div>}
       <div className="premium-card flex flex-wrap items-center gap-3"><Radio size={17}/><div className="mr-auto"><p className="text-sm font-semibold">{data.brokerConnected?"Broker feed connected":"Live broker feed unverified"}</p><p className="text-xs text-muted-foreground">Closed trades appear here automatically after the broker writes verified records.</p></div><span className="rounded-full bg-secondary px-3 py-1 text-xs">{data.brokerConnected?"Listening live":"Recorded data"}</span></div>
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-3">
@@ -85,6 +125,15 @@ export default function Trades() {
               <option value="London">London</option>
               <option value="New York">New York</option>
             </select>
+            <select aria-label="Filter by period" value={filters.period} onChange={(e) => setFilter("period", e.target.value as JournalFilters["period"])} className={selectClass}>
+              <option value="">All time</option>
+              <option value="7D">Last 7 days</option>
+              <option value="30D">Last 30 days</option>
+            </select>
+            {phone && <select aria-label="Sort trades" value={phoneSortId(sort)} onChange={(e) => { const o = PHONE_SORTS.find(x => x.id === e.target.value); if (o) setSort(o.sort); }} className={selectClass}>
+              {!phoneSortId(sort) && <option value="">Custom order</option>}
+              {PHONE_SORTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>}
             {filtering && <button type="button" onClick={() => setFilters(EMPTY_FILTERS)} className="inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground"><X size={14} aria-hidden="true" />Clear filters</button>}
             <button disabled={!filtered.length} onClick={exportCsv} className="ml-auto inline-flex items-center gap-2 bg-secondary text-foreground px-4 py-2 rounded-md text-sm font-medium hover:bg-secondary/80 transition-colors disabled:opacity-40">
               <Download size={14} />
@@ -92,9 +141,14 @@ export default function Trades() {
             </button>
           </div>
 
-          {/* Table */}
-          <div className="premium-card overflow-x-auto">
-            <table className="w-full text-sm">
+          {/* Phones: one card per trade. Larger screens: the sortable table. */}
+          {phone && filtered.length > 0 && <div className="space-y-3">
+            <ul className="space-y-3" aria-label="Closed trades">{filtered.slice(0, phoneLimit).map(t => <TradeCard key={t.id} t={t} zone={zone} />)}</ul>
+            <p className="text-center text-xs text-muted-foreground" role="status">Showing {Math.min(phoneLimit, filtered.length)} of {filtered.length} trades</p>
+            {filtered.length > phoneLimit && <button type="button" onClick={() => setPhoneLimit(n => n + PHONE_PAGE)} className="w-full rounded-md border border-border py-2.5 text-sm font-medium hover:bg-secondary">Show {Math.min(PHONE_PAGE, filtered.length - phoneLimit)} more</button>}
+          </div>}
+          {(!phone || filtered.length === 0) && <div className="premium-card overflow-x-auto">
+            {!phone && <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
                   {th("Trade ID")}
@@ -142,11 +196,11 @@ export default function Trades() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table>}
             {filtered.length === 0 && (
               <div className="py-14 text-center"><ListX className="mx-auto text-muted-foreground"/><p className="mt-3 text-sm font-semibold">{hasTrades?"No trades match these filters":"No closed trades yet"}</p>{hasTrades&&filtering&&<button type="button" onClick={()=>setFilters(EMPTY_FILTERS)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-secondary">Clear filters</button>}<p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">The journal is ready. It will show ticket, instrument, side, timestamps, volume, P/L, pips, risk, R:R and market session from the connected broker.</p></div>
             )}
-          </div>
+          </div>}
       {!hasTrades&&<div className="grid gap-4 md:grid-cols-3">{[[ShieldCheck,"Verified records","Only server-side broker imports can create official trade records."],[Radio,"Automatic sync","New closed trades update this page and analytics in real time."],[Download,"Portable journal","Export the filtered journal to CSV whenever records are available."]].map(([Icon,t,d]:any)=><div className="premium-card" key={t}><Icon size={19}/><p className="mt-3 font-semibold">{t}</p><p className="mt-1 text-xs text-muted-foreground">{d}</p></div>)}</div>}
     </div>
   );
