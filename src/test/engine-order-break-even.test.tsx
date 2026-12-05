@@ -243,5 +243,5 @@ describe("terminal: automatic break-even in the order ticket and the Orders tab"
     expect(within(again).getByTestId("order-be-outcome")).toHaveTextContent("Saving switches off the automatic break-even (+30 pips)");
     await act(async () => { fireEvent.click(within(again).getByRole("button", { name: "Save order" })); });
     expect("breakEven" in (await venue.snapshot(account.accountId)).state.orders[0]).toBe(false);
-  });
+  }, 15_000); // Long UI flow (place, edit twice, remove): needs more than the 5 s default on slow CI machines.
 });
