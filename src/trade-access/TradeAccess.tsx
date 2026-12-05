@@ -27,6 +27,7 @@ import { HEDGING_RULE_TEXT } from '@/engine/hedging';
 import { TARGET_STOP_RULE_TEXT, targetStopNote } from '@/engine/target-stop';
 import TicketRiskSize from './TicketRiskSize';
 import TicketPresets from './TicketPresets';
+import { pendingSideProblem } from './ticket-presets';
 import StatementBar from './StatementBar';
 import { engineLabel, useEngine, type EngineHandle } from './useEngine';
 import { pausedSentence, pausedUntilText } from './paused';
@@ -553,9 +554,12 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
         <option value="market">Market execution</option><option value="limit">Pending · Limit</option><option value="stop">Pending · Stop</option>
       </select></label>
 
-    <TicketPresets fields={{ lots: lotsText, sl: slText, tp: tpText, trail: trailText, partPips: partPipsText, partLots: partLotsText, partBreakEven, bePips: bePipsText, beLock: beLockText, deviation: deviationText }} onApply={next => {
-      setSent(''); setLotsText(next.lots); setSlText(next.sl); setTpText(next.tp); setTrailText(next.trail); setPartPipsText(next.partPips); setPartLotsText(next.partLots); setPartBreakEven(next.partBreakEven); setBePipsText(next.bePips); setBeLockText(next.beLock); setDeviationText(next.deviation);
-      if (next.trail || next.partPips || next.bePips || (type === 'market' && next.deviation)) setMoreOpen(true);
+    <TicketPresets fields={{ lots: lotsText, sl: slText, tp: tpText, trail: trailText, partPips: partPipsText, partLots: partLotsText, partBreakEven, bePips: bePipsText, beLock: beLockText, deviation: deviationText }}
+      ticket={{ type, entry, quote, pipSize: pair.pipSize, digits: pair.digits, expiryChoice, expiryAt: expiry.ok ? expiry.value : null, now }} onApply={(next, _preset, pend) => {
+      setSent(''); setReview(null); setLotsText(next.lots); setSlText(next.sl); setTpText(next.tp); setTrailText(next.trail); setPartPipsText(next.partPips); setPartLotsText(next.partLots); setPartBreakEven(next.partBreakEven); setBePipsText(next.bePips); setBeLockText(next.beLock); setDeviationText(next.deviation);
+      if (pend) { setType(pend.type); setEntry(pend.entry); setExpiryChoice(pend.expiryChoice); setExpiryText(pend.expiryText); }
+      const t = pend?.type ?? type;
+      if (next.trail || next.partPips || next.bePips || (t === 'market' && next.deviation) || (pend && pend.expiryChoice !== 'gtc')) setMoreOpen(true);
     }} />
 
     <div>
@@ -606,6 +610,7 @@ function OrderTicket({ pair, account, dailyLossAmount, market, now, engine, quic
     {review && lots && <div role="status" className={`rounded-lg border p-3 text-sm ${review === 'buy' ? 'border-blue-500/40 bg-blue-500/5' : 'border-red-500/40 bg-red-500/5'}`} data-testid="order-review">
       <div className="flex items-start justify-between gap-2"><p className="font-semibold">{review === 'buy' ? 'Buy' : 'Sell'} {lots.toFixed(2)} {pair.symbol} {type === 'market' ? 'at market' : `${type} at ${entry || '—'}`}</p><button type="button" aria-label="Close order review" onClick={() => setReview(null)}><X size={14} /></button></div>
       <p className="mt-1 text-xs text-muted-foreground">Stop loss {sl ? `${sl} pips` : 'off'} · Take profit {tp ? `${tp} pips` : 'off'}{trailPips !== null ? ` · trailing stop ${trailPips} pips` : ''}{partOn ? ` · partial take profit ${partDraft.lots!.toFixed(2)} lots at ${partDraft.pips} pips${partBreakEven ? ', then stop to break-even' : ''}` : ''}{breakEven.value ? ` · stop to break-even at +${breakEven.value.pips} pips${breakEven.value.lockPips ? ` (locks ${breakEven.value.lockPips} pips)` : ''}` : ''}{f.risk !== null ? ` · risk ${money(f.risk)}` : ''}{type !== 'market' && expiry.ok ? ` · ${expiry.value === null ? 'good till cancelled' : `expires ${expiryAt(expiry.value)}`}` : ''}{type === 'market' && deviationPips !== null ? ` · ${deviationPips === 0 ? 'fills only at the price shown or better' : `fills only within ${deviationPips} pips of the price shown`}` : ''}</p>
+      {(() => { const problem = type !== 'market' && entry.trim() ? pendingSideProblem(review, type, Number(entry.replace(',', '.')), quote, pair.digits) : null; return problem ? <p role="alert" className="mt-2 text-xs text-amber-700 dark:text-amber-300" data-testid="review-pending-side">{problem}</p> : null; })()}
       {ocoPartner && <p className="mt-1 text-xs" data-testid="review-oco">Linked with {orderLabel(ocoPartner)}: if either fills, the other is cancelled.</p>}
       {type === 'market' && deviationPips !== null && quote && <p className="mt-1 text-xs" data-testid="review-protection">Price now {(review === 'buy' ? quote.ask : quote.bid).toFixed(pair.digits)} ({review === 'buy' ? 'ask' : 'bid'}). {review === 'buy' ? 'Highest' : 'Lowest'} fill accepted: {(review === 'buy' ? quote.ask + deviationPips * pair.pipSize : quote.bid - deviationPips * pair.pipSize).toFixed(pair.digits)}, counted from the price when you press Confirm.</p>}
       {costs.margin !== null && <p className="mt-1 text-xs" data-testid="review-costs">Margin {money(costs.margin)}{costs.freeMarginAfter !== null ? ` · free margin after ${money(costs.freeMarginAfter)}` : ''}{costs.commissionRoundTurn !== null ? ` · commission ${money(costs.commissionRoundTurn)} round turn` : ''}</p>}

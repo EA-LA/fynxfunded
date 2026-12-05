@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-05 00:20 UTC — [autopilot] FYNX Trade: presets for pending orders, and a warning for prices on the wrong side
+
+- Order presets in the terminal can now also remember a pending order: buy or sell, limit or stop, how many pips away from the live price, and how long it stays (until cancelled, until the trading day ends, or a number of hours). Example: "Dip buy" = buy limit 15 pips below the price, stop loss 20 pips, until the day ends.
+- One tap on such a preset switches the ticket to that order type and fills in the price from the live price at that moment, so the same preset works every day. Nothing is sent: you still press Buy/Sell and confirm.
+- When you save, the form already fills in buy/sell, the distance and the expiry from what you typed.
+- Fixed: if a pending price was on the wrong side of the market (for example a buy limit above the current price), the order went out and was refused. The order review now explains it in plain words and says which order type would fit.
+- See it at https://www.fynxfunded.com/trade/access (order ticket, "Presets" row; choose "Pending · Limit" or "Pending · Stop", then "Save").
+
 ## 2026-12-04 20:30 UTC — [autopilot] FYNX Trade: saved order set-ups ("Presets") in one tap
 
 - The order ticket in the terminal has a new "Presets" row. Set up a trade the way you like it (stop loss, take profit, trailing stop, partial take profit, automatic break-even, price protection), press "Save this set-up", give it a name like "Scalp" or "Swing", and choose whether to save the volume too.
