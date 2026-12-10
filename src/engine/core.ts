@@ -390,7 +390,7 @@ function closeAt(state: AccountState, ctx: Pick<EngineContext, "specs" | "quotes
   const openFee = cash(new Decimal(p.commission).times(lots).div(p.lots));
   const swap = p.swap ? cash(new Decimal(p.swap).times(lots).div(p.lots)) : 0;
   const dealRisk = p.entryRisk ? (lots === p.lots ? p.entryRisk : scaleRisk(p.entryRisk, lots, p.lots)) : null;
-  const deal: Deal = { id: `${p.id}:${(state.archived?.deals ?? 0) + state.history.length + 1}`, positionId: p.id, symbol: p.symbol, side: p.side, lots, entryPrice: p.entryPrice, exitPrice: price, openedAt: p.openedAt, closedAt: ctx.now, grossProfit: gross, commission: cash(new Decimal(fee).plus(openFee)), ...(swap ? { swap } : {}), netProfit: cash(new Decimal(gross).minus(fee).minus(openFee).plus(swap)), reason, ...(p.clientId ? { clientId: p.clientId } : {}), ...(dealRisk ? { entryRisk: dealRisk } : {}) };
+  const deal: Deal = { id: `${p.id}:${(state.archived?.deals ?? 0) + state.history.length + 1}`, positionId: p.id, symbol: p.symbol, side: p.side, lots, entryPrice: p.entryPrice, exitPrice: price, openedAt: p.openedAt, closedAt: ctx.now, grossProfit: gross, commission: cash(new Decimal(fee).plus(openFee)), ...(swap ? { swap } : {}), netProfit: cash(new Decimal(gross).minus(fee).minus(openFee).plus(swap)), reason, ...(p.clientId ? { clientId: p.clientId } : {}), ...(dealRisk ? { entryRisk: dealRisk } : {}), ...(p.stopLoss !== undefined ? { stopLoss: p.stopLoss } : {}), ...(p.takeProfit !== undefined ? { takeProfit: p.takeProfit } : {}) };
   const remaining = new Decimal(p.lots).minus(lots).toNumber();
   // The lots left keep the rest of the entry risk (or lose it if nothing meaningful is left).
   const rest = p.entryRisk && remaining > 0 ? scaleRisk(p.entryRisk, remaining, p.lots) : null;

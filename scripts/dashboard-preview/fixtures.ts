@@ -39,7 +39,16 @@ function makeTrades(accountId: string, challengeId: string, count: number, days:
       ...(withRisk ? { riskAmount: risk, riskPercent: Math.round(risk / (scale * 100) * 100) / 100, rr: 2 } : {}), ...extra };
   });
 }
-export const trades = [...makeTrades(OTHER_ACCOUNT, "ch-funded-example", 64, 60, 450), ...makeTrades(FYNX_TRADE_ACCOUNT, "ch-trade-example", 9, 10, 200, { source: "fynx-trade-engine" })];
+// Example engine records carry what src/engine/ledger.ts writes (prices, costs, SL/TP at entry and close), as EURUSD-style prices.
+const withEngineFields = (t: ReturnType<typeof makeTrades>[number], i: number) => {
+  const entry = Math.round((1.07 + i * 0.0031) * 100000) / 100000, dir = t.side === "buy" ? 1 : -1;
+  const pips = t.pips, exit = Math.round((entry + dir * pips * 0.0001) * 100000) / 100000;
+  const commission = Math.round(t.lots * 7 * 100) / 100, swap = i % 3 === 0 ? -Math.round(t.lots * 0.9 * 100) / 100 : 0;
+  const stop = Math.round((entry - dir * 0.002) * 100000) / 100000;
+  return { ...t, symbol: "EURUSD", positionId: `pos_example${i}`, entryPrice: entry, exitPrice: exit, grossProfit: Math.round((t.netProfit + commission - swap) * 100) / 100, commission, swap, pnlBasis: "net",
+    closeReason: t.netProfit > 0 ? (i % 2 ? "take_profit" : "manual") : "stop_loss", ...("riskAmount" in t ? { stopLossAtEntry: stop, takeProfitAtEntry: Math.round((entry + dir * 0.004) * 100000) / 100000, stopLossAtClose: i % 2 ? entry : stop, takeProfitAtClose: Math.round((entry + dir * 0.004) * 100000) / 100000 } : {}) };
+};
+export const trades = [...makeTrades(OTHER_ACCOUNT, "ch-funded-example", 64, 60, 450), ...makeTrades(FYNX_TRADE_ACCOUNT, "ch-trade-example", 9, 10, 200, { source: "fynx-trade-engine" }).map(withEngineFields)];
 
 export const payouts = [
   { id: "pay-ex-1", userId: USER_ID, accountId: OTHER_ACCOUNT, amount: 1240, method: "Bank transfer", status: "paid", requestedAt: iso(now - 20 * DAY), processedAt: iso(now - 18 * DAY) },

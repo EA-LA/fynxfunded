@@ -283,6 +283,10 @@ export interface Deal {
   clientId?: string;
   /** Risk at entry for the lots of this deal (see Position.entryRisk). Missing without an entry stop loss. */
   entryRisk?: EntryRisk;
+  /** Stop loss on the position when it closed (after any trailing or break-even moves). Missing when none was set. */
+  stopLoss?: number;
+  /** Take profit on the position when it closed. Missing when none was set. */
+  takeProfit?: number;
 }
 
 export interface RuleSet {

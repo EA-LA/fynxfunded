@@ -257,6 +257,13 @@ const terms: GlossaryTerm[] = [
     definition: "A fee charged per lot traded. A round-turn figure covers opening and closing the trade. FYNX Funded charges are pending broker verification; the calculators let you type your own.",
   },
   {
+    id: "swap",
+    term: "Swap",
+    group: "trading",
+    aliases: ["overnight fee", "financing"],
+    definition: "An overnight financing amount for a trade held past the daily rollover. It can be a charge or a credit, depends on the pair and the side, and is shown on each trade it applied to. FYNX Funded swap rates are pending broker verification.",
+  },
+  {
     id: "slippage",
     term: "Slippage",
     group: "trading",

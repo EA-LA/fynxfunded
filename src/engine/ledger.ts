@@ -75,6 +75,15 @@ export interface TradeRecord {
   riskPercent?: number;
   rr?: number;
   rMultiple?: number;
+  /** Take profit set when the trade opened (only when one was set, with an entry stop loss). */
+  takeProfitAtEntry?: number;
+  /**
+   * Protection on the position when it closed, after any trailing or
+   * break-even moves (only when set; left out otherwise). The dashboard's
+   * trade detail sheet shows them next to the entry values.
+   */
+  stopLossAtClose?: number;
+  takeProfitAtClose?: number;
   status: "closed";
   source: "fynx-trade-engine";
   recordedAt: string;
@@ -118,6 +127,17 @@ export function dealRiskFields(deal: Pick<Deal, "side" | "entryPrice" | "netProf
   };
 }
 
+/**
+ * Take profit set at entry (recorded with the entry stop loss) and the stop
+ * loss / take profit on the position when it closed; {} for the ones not set
+ * (never written as 0).
+ */
+export function dealProtectionFields(deal: Pick<Deal, "stopLoss" | "takeProfit" | "entryRisk">): Pick<TradeRecord, "takeProfitAtEntry" | "stopLossAtClose" | "takeProfitAtClose"> {
+  const ok = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+  const entryTarget = deal.entryRisk?.takeProfit;
+  return { ...(ok(entryTarget) ? { takeProfitAtEntry: entryTarget } : {}), ...(ok(deal.stopLoss) ? { stopLossAtClose: deal.stopLoss } : {}), ...(ok(deal.takeProfit) ? { takeProfitAtClose: deal.takeProfit } : {}) };
+}
+
 /** Turns one closed engine deal into the record the FYNX Funded dashboard reads. */
 export function dealToTradeRecord(engineAccountId: string, deal: Deal, owner: TradeOwner, pipSize: number, recordedAt: number): TradeRecord {
   if (!owner.userId) throw new Error("A trade record needs the trader's userId");
@@ -147,6 +167,7 @@ export function dealToTradeRecord(engineAccountId: string, deal: Deal, owner: Tr
     pnlBasis: "net",
     closeReason: deal.reason,
     ...dealRiskFields(deal),
+    ...dealProtectionFields(deal),
     status: "closed",
     source: "fynx-trade-engine",
     recordedAt: new Date(recordedAt).toISOString(),

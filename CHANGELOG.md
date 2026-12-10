@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10 18:40 UTC — [autopilot] Trades page: full detail for every trade
+
+- Click any trade on the Trades page (or tap "Trade details" on a phone) to open a detail panel: entry and exit price, how far the price moved, stop loss and take profit when the trade opened and when it closed (with how far the stop was moved), gross result, commission, swap and the net result, money at risk, planned reward-to-risk and the result in R, plus open/close times, who closed it and the trade reference.
+- Anything a trade record doesn't contain says "Not recorded": nothing is filled in or guessed.
+- The CSV export now also has entry/exit price, stop loss and take profit (entry and close), gross result, commission and swap columns.
+- FYNX Trade is ready for this: every trade it closes now records the stop loss and take profit it had at the close, so the panel fills in completely once trading is switched on.
+- New glossary entry: "Swap".
+- See it at https://www.fynxfunded.com/dashboard/trades (sign in).
+
 ## 2026-12-05 08:30 UTC — [autopilot] Trades page: easy-to-read trade cards on phones, and a "last 7 / 30 days" filter
 
 - On a phone, the Trades page (https://www.fynxfunded.com/dashboard/trades) no longer shows a wide table you had to scroll sideways. Each trade is now its own card: pair, buy/sell, profit or loss, pips, result in R, when it opened and closed, volume, how long it lasted, risk, risk-to-reward, win/loss, how it was closed and the market session.

@@ -255,7 +255,8 @@ function validDeal(d: unknown): d is Deal {
     && (x.side === "buy" || x.side === "sell") && finite(x.lots) && x.lots > 0 && finite(x.entryPrice) && finite(x.exitPrice)
     && finite(x.openedAt) && finite(x.closedAt) && finite(x.grossProfit) && finite(x.commission) && finite(x.netProfit)
     && (x.swap === undefined || finite(x.swap)) && typeof x.reason === "string" && CLOSE_REASONS.has(x.reason)
-    && (x.entryRisk === undefined || validEntryRisk(x.entryRisk));
+    && (x.entryRisk === undefined || validEntryRisk(x.entryRisk))
+    && (x.stopLoss === undefined || (finite(x.stopLoss) && x.stopLoss > 0)) && (x.takeProfit === undefined || (finite(x.takeProfit) && x.takeProfit > 0));
 }
 
 /** Entry risk on a deal or position: stop loss, optional take profit, dollars at risk and the opening balance. */

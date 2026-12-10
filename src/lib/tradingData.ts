@@ -1,7 +1,9 @@
 import type { DocumentData } from "firebase/firestore";
 import { journalSessionForUtcHour } from "@/lib/tradingDayClock";
 
-export interface Trade { id:string; accountId:string; challengeId:string; symbol:string; type:"Buy"|"Sell"; openTime:string; closeTime:string; lots:number; pnl:number; pips:number; duration:string; riskPercent:number|null; rr:number|null; /** Result in R (P/L ÷ dollars at risk at entry); null/missing when no risk was recorded. */ rMultiple?:number|null; session:"London"|"New York"|"Asia"; result:"Win"|"Loss"|"Breakeven"; closedBy?:string; platform?:"FYNX Trade" }
+export interface Trade { id:string; accountId:string; challengeId:string; symbol:string; type:"Buy"|"Sell"; openTime:string; closeTime:string; lots:number; pnl:number; pips:number; duration:string; riskPercent:number|null; rr:number|null; /** Result in R (P/L ÷ dollars at risk at entry); null/missing when no risk was recorded. */ rMultiple?:number|null; session:"London"|"New York"|"Asia"; result:"Win"|"Loss"|"Breakeven"; closedBy?:string; platform?:"FYNX Trade"; /** Prices and costs for the trade detail sheet; each null when the record does not carry it. */ details?:TradeDetails }
+/** What a trade record says beyond the journal columns. null = not recorded (never shown as 0). */
+export interface TradeDetails { entryPrice:number|null; exitPrice:number|null; grossProfit:number|null; commission:number|null; swap:number|null; stopLossAtEntry:number|null; takeProfitAtEntry:number|null; stopLossAtClose:number|null; takeProfitAtClose:number|null; riskAmount:number|null; positionId:string }
 export interface AccountObjectives { profitTarget:{current:number;target:number}; dailyLoss:{current:number;limit:number}; maxLoss:{current:number;limit:number}; minTradingDays:{current:number;target:number}; consistency:{largestWinDay:number;threshold:number}|null }
 export interface PayoutInfo { availableBalance:number; eligibleAmount:number; nextWindow:string; method:string; isEligible:boolean; ineligibleReason:string; history:PayoutRecord[] }
 export interface PayoutRecord { id:string; date:string; amount:number; status:"Pending"|"Approved"|"Paid"|"Rejected"; method:string }
@@ -59,6 +61,28 @@ export function mapClosedTrade(id: string, data: DocumentData): Trade | null {
     result: pnl > 0 ? "Win" : pnl < 0 ? "Loss" : "Breakeven",
     ...(typeof data.closeReason === "string" && CLOSE_REASON_LABELS[data.closeReason] ? { closedBy: CLOSE_REASON_LABELS[data.closeReason] } : {}),
     ...(data.source === "fynx-trade-engine" ? { platform: "FYNX Trade" as const } : {}),
+    details: tradeDetails(data),
+  };
+}
+
+/** A price on a record: a positive number, else null (0 or missing means "not set"). */
+const price = (value: unknown): number | null => { const n = numeric(value); return n !== null && n > 0 ? n : null; };
+/** A money amount on a record; null when missing or not a number. */
+const amount = (value: unknown): number | null => value == null ? null : numeric(value);
+
+/**
+ * Entry/exit prices, costs and stop loss / take profit of one trade record.
+ * FYNX Trade engine records (src/engine/ledger.ts) carry every field; broker
+ * imports may use openPrice/closePrice and stopLoss/takeProfit instead.
+ */
+export function tradeDetails(data: DocumentData): TradeDetails {
+  return {
+    entryPrice: price(data.entryPrice ?? data.openPrice), exitPrice: price(data.exitPrice ?? data.closePrice),
+    grossProfit: amount(data.grossProfit), commission: amount(data.commission), swap: amount(data.swap),
+    stopLossAtEntry: price(data.stopLossAtEntry), takeProfitAtEntry: price(data.takeProfitAtEntry),
+    stopLossAtClose: price(data.stopLossAtClose ?? data.stopLoss ?? data.sl), takeProfitAtClose: price(data.takeProfitAtClose ?? data.takeProfit ?? data.tp),
+    riskAmount: (() => { const n = numeric(data.riskAmount); return n !== null && n > 0 ? n : null; })(),
+    positionId: typeof data.positionId === "string" ? data.positionId : typeof data.ticket === "string" || typeof data.ticket === "number" ? String(data.ticket) : "",
   };
 }
 

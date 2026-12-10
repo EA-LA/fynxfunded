@@ -229,7 +229,9 @@ Prioritized, page by page. One to three focused changes per run. Safety: no chan
 - [x] Dashboard home: the "FYNX Trade terminal" shortcut opens that account in the terminal when it runs on FYNX Trade (2026-12-05)
 - [x] Trades page on phones: one card per trade (P/L, pips, result in R, open/close times, volume, duration, risk, R:R, result, how it closed, session) instead of the sideways-scrolling table; a "Sort trades" menu replaces the column headers; 20 cards at a time with "Show more"; 2-column summary tiles; amounts with thousands separators (2026-12-05)
 - [x] Trades page: "Last 7 days / Last 30 days" period filter (same calendar-day windows as Analytics); totals and CSV export follow it (2026-12-05)
-- [ ] Trades page: tap a card/row to open a trade detail sheet (entry/exit price, SL/TP at close, commission and swap) once the ledger records carry those fields
+- [x] Trades page: tap a card/row to open a trade detail sheet (entry/exit price, SL/TP at entry and at close, gross, commission, swap, risk, timing); engine deals and ledger records now carry SL/TP at close (2026-12-10)
+- [ ] Trades page: link a trade's detail sheet to a pre-filled support ticket ("question about this trade") once Support accepts a trade reference
+- [ ] Analytics: "stop moved" stats (how often trailing/break-even protected a trade) from `stopLossAtEntry` vs `stopLossAtClose` once real FYNX Trade records exist
 - Engine readiness check (2026-12-05): every engine item in this file that does not need the owner or the price provider is done; the open ones are the provider's holiday calendar (line "Engine: enter the price provider's published holiday calendar") and fill-or-cancel market orders (broker decision)
 - [ ] Walk the remaining signed-in pages (Billing, Certificates, Learning, Settings, Support) with richer example records in the dashboard preview
 - [x] Fixed: account analysis said "1 closed trades" (2026-11-05)
