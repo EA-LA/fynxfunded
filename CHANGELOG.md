@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 14:23 UTC — [autopilot] Dashboard: trading calendar; FYNX Trade remembers the "If waiting orders fill" view
+
+- Dashboard Analytics (https://www.fynxfunded.com/dashboard/analytics) and each account's Analysis tab (My Accounts → open an account → Analysis) have a new "Trading calendar": a month view where each day shows your closed result and number of trades, green for an up day and red for a down day, with a total for every week.
+- Days follow the 22:00 UTC trading day, the same window as the daily loss limit, so the calendar matches how the rules count your days.
+- Above the calendar: the month's result, trading days (up / down), best day and worst day. Arrows move between months.
+- Tap a day to list its trades (pair, buy/sell, lots, close time, how it closed, result); tap a trade to open its full record.
+- Works on phones (compact amounts, week totals listed under the calendar). Empty until closed trades are recorded: nothing is made up. It follows the 7D / 30D / All range.
+- FYNX Trade terminal (https://www.fynxfunded.com/trade/access → Exposure): the "If waiting orders fill" switch is now remembered for each account in your browser, so it stays on the next time you open the terminal.
+
 ## 2026-12-11 10:20 UTC — [autopilot] FYNX Trade: "If waiting orders fill" view in the Exposure tab
 
 - The Exposure tab of the FYNX Trade terminal (https://www.fynxfunded.com/trade/access → Exposure) has a new switch, "If waiting orders fill". Turned on, your waiting limit and stop orders are added as if they had filled at their order price: you see what your trades plus orders would add up to per currency, and whether the account would still be inside its loss limit if every stop loss were then hit (opening and closing commission included).

@@ -3,6 +3,7 @@ import { Hourglass, Layers, ShieldAlert } from 'lucide-react';
 import type { EngineHandle } from './useEngine';
 import { CURRENCY_NAMES } from './instruments';
 import { concentrationNote, currencyExposure, stopCase, waitingAsTrades } from './currency-exposure';
+import { readWaitingView, saveWaitingView } from './exposure-prefs';
 
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(n);
 const units = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Math.abs(n));
@@ -18,7 +19,16 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  */
 export default function ExposurePanel({ engine, hasAccount }: { engine: EngineHandle; hasAccount: boolean }) {
   const snap = engine.snapshot;
-  const [withWaiting, setWithWaiting] = useState(false);
+  const accountId = snap?.state.accountId ?? null;
+  // Switch remembered per account in this browser; a click overrides it for this visit and is saved.
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const withWaiting = accountId ? chosen[accountId] ?? readWaitingView(accountId) : false;
+  const setWithWaiting = (next: (v: boolean) => boolean) => {
+    if (!accountId) return;
+    const on = next(withWaiting);
+    setChosen(c => ({ ...c, [accountId]: on }));
+    saveWaitingView(accountId, on);
+  };
   const instruments = engine.status?.instruments;
   if (!snap) return <div role="tabpanel" data-testid="engine-exposure" className="p-4 text-sm text-muted-foreground">Currency exposure and the worst case at your stops appear here once trading opens{hasAccount ? ' on this account' : ''}.</div>;
   const open = snap.state.positions, orders = snap.state.orders;

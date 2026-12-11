@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EXPOSURE_WAITING_KEY, MAX_ACCOUNTS, readWaitingView, saveWaitingView } from "@/trade-access/exposure-prefs";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Position, Quote, QuoteBook, RuleSet } from "@/engine/types";
@@ -136,10 +137,39 @@ describe("if waiting orders fill", () => {
   });
 });
 
+describe("exposure view preference", () => {
+  const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, m }; };
+  it("keeps only accounts with the view on, per account", () => {
+    const s = mem();
+    expect(readWaitingView("a", s)).toBe(false);
+    expect(saveWaitingView("a", true, s)).toBe(true);
+    saveWaitingView("b", true, s);
+    expect(readWaitingView("a", s) && readWaitingView("b", s)).toBe(true);
+    saveWaitingView("a", false, s);
+    expect(readWaitingView("a", s)).toBe(false);
+    expect(JSON.parse(s.m.get(EXPOSURE_WAITING_KEY)!)).toEqual(["b"]);
+    expect(readWaitingView(null, s)).toBe(false);
+  });
+  it("caps the list, ignores damaged values and survives storage that refuses writes", () => {
+    const s = mem();
+    for (let i = 0; i < MAX_ACCOUNTS + 5; i++) saveWaitingView(`acc-${i}`, true, s);
+    expect(JSON.parse(s.m.get(EXPOSURE_WAITING_KEY)!)).toHaveLength(MAX_ACCOUNTS);
+    expect(readWaitingView("acc-0", s)).toBe(false);
+    expect(readWaitingView(`acc-${MAX_ACCOUNTS + 4}`, s)).toBe(true);
+    s.m.set(EXPOSURE_WAITING_KEY, "{not json");
+    expect(readWaitingView("acc-1", s)).toBe(false);
+    s.m.set(EXPOSURE_WAITING_KEY, JSON.stringify([1, null, "ok"]));
+    expect(readWaitingView("ok", s)).toBe(true);
+    const full = { getItem: () => null, setItem: () => { throw new Error("full"); } };
+    expect(saveWaitingView("a", true, full)).toBe(false);
+    expect(saveWaitingView("a", true, null)).toBe(false);
+  });
+});
+
 describe("terminal: Exposure tab", () => {
   afterEach(cleanup);
-  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(T0)); });
-  afterEach(() => { vi.useRealTimers(); });
+  beforeEach(() => { localStorage.clear(); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(T0)); });
+  afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
   const rules: RuleSet = { startingBalance: 10000, dailyLossPercent: 5, maxLossPercent: 10, profitTargetPercent: 8, minTradingDays: 5, resetHourUtc: 22 };
   const specs = buildSpecs(FOREX_PAIRS, { leverage: 30, commissionPerLotPerSide: 3.5, maxLots: 50 });
   const account = {
@@ -215,6 +245,22 @@ describe("terminal: Exposure tab", () => {
     const now = screen.getByTestId("engine-exposure");
     expect(within(now).getByTestId("exposure-EUR")).toHaveTextContent("Short");
     expect(within(now).getByTestId("stop-case-uncapped")).toHaveTextContent("None of your trades has no stop loss (EUR/USD sell (waiting))");
+  });
+
+  it("remembers the waiting-orders view for the account on the next visit", async () => {
+    const withOrder = async (venue: LocalVenue) => {
+      await venue.place(account.accountId, { symbol: "EURUSD", side: "sell", type: "limit", lots: 0.3, price: 1.09 });
+    };
+    const panel = await setup(withOrder);
+    await waitFor(() => expect(within(panel).getByTestId("exposure-waiting-toggle")).toHaveAttribute("aria-checked", "false"));
+    await act(async () => { fireEvent.click(within(panel).getByTestId("exposure-waiting-toggle")); });
+    expect(readWaitingView(account.accountId)).toBe(true);
+    cleanup();
+    await setup(withOrder);
+    await waitFor(() => expect(within(screen.getByTestId("engine-exposure")).getByTestId("exposure-EUR")).toHaveTextContent("Short"));
+    expect(within(screen.getByTestId("engine-exposure")).getByTestId("exposure-waiting-toggle")).toHaveAttribute("aria-checked", "true");
+    await act(async () => { fireEvent.click(within(screen.getByTestId("engine-exposure")).getByTestId("exposure-waiting-toggle")); });
+    expect(readWaitingView(account.accountId)).toBe(false);
   });
 
   it("is honest with no open trades", async () => {
