@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-11 10:20 UTC — [autopilot] FYNX Trade: "If waiting orders fill" view in the Exposure tab
+
+- The Exposure tab of the FYNX Trade terminal (https://www.fynxfunded.com/trade/access → Exposure) has a new switch, "If waiting orders fill". Turned on, your waiting limit and stop orders are added as if they had filled at their order price: you see what your trades plus orders would add up to per currency, and whether the account would still be inside its loss limit if every stop loss were then hit (opening and closing commission included).
+- Two linked orders ("one cancels the other") can never both fill, so only the one that would lose more is counted, and the other is named.
+- A waiting order without a stop loss is named as uncapped, the same way open trades are. The switch also works before any trade is open, so you can check a plan of orders before the market reaches them.
+- Display only: it never sends or changes an order. It fills in by itself once the trading engine is connected.
+
 ## 2026-12-11 06:40 UTC — [autopilot] FYNX Trade: new "Exposure" tab (what your trades add up to, and the worst case at your stops)
 
 - The FYNX Trade terminal (https://www.fynxfunded.com/trade/access) has a new "Exposure" tab next to History. It shows what all open trades add up to per currency: for example a EUR/USD buy and a GBP/USD buy are both bets against the US dollar. Each currency shows long or short, the amount, its value in dollars, its share of the total and which trades make it up.

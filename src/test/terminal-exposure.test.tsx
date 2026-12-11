@@ -5,7 +5,7 @@ import type { Position, Quote, QuoteBook, RuleSet } from "@/engine/types";
 import { buildSpecs, LocalVenue, MemoryStore, StaticQuoteFeed, type TradingConditions } from "@/engine/venue";
 import { LocalGatewayAdapter } from "@/engine/gateway";
 import { FOREX_PAIRS } from "@/trade-access/instruments";
-import { concentrationNote, currencyExposure, stopCase } from "@/trade-access/currency-exposure";
+import { concentrationNote, currencyExposure, stopCase, waitingAsTrades } from "@/trade-access/currency-exposure";
 
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { userId: "u1" }, signOut: vi.fn(async () => {}) }) }));
@@ -94,6 +94,48 @@ describe("worst case at the stops", () => {
   });
 });
 
+describe("if waiting orders fill", () => {
+  const quotes = book(q("EURUSD", 1.1, 1.1002), q("GBPUSD", 1.25, 1.2502));
+  const m = { balance: 10_000, dailyLossFloor: 9_500, maxLossFloor: 9_000 };
+  const order = (id: string, symbol: string, side: "buy" | "sell", lots: number, price: number, extra: { stopLoss?: number; ocoWith?: string } = {}) => ({ id, symbol, side, lots, price, ...extra });
+
+  it("counts waiting orders as trades at their order price, with both commissions at the stop", () => {
+    const w = waitingAsTrades([order("o1", "EURUSD", "buy", 1, 1.095, { stopLoss: 1.09 })], quotes, published("EURUSD"));
+    expect(w.trades).toEqual([{ id: "o1", symbol: "EURUSD", side: "buy", lots: 1, entryPrice: 1.095, stopLoss: 1.09, pending: true }]);
+    expect(w.ocoLeftOut).toEqual([]);
+    const ex = currencyExposure(w.trades, quotes, published("EURUSD"));
+    expect(ex.rows.find(r => r.currency === "USD")).toMatchObject({ amount: -109_500 });
+    expect(ex.rows[0].legs[0].pending).toBe(true);
+    // −$500 at the stop, $3.50 to open and $3.50 to close
+    expect(stopCase(w.trades, quotes, m, published("EURUSD"))).toMatchObject({ result: -507, equity: 9_493, room: -7 });
+  });
+
+  it("counts a waiting order without a stop at its order price (not today's), and names it as uncapped", () => {
+    const w = waitingAsTrades([order("o1", "EURUSD", "buy", 1, 1.05)], quotes, published("EURUSD"));
+    const sc = stopCase([pos("p1", "GBPUSD", "buy", 1, 1.25, { stopLoss: 1.249 }), ...w.trades], quotes, m, published("EURUSD", "GBPUSD"))!;
+    expect(sc.result).toBe(-110.5); // −$100 − $3.50 at the stop, −$7 fees for the order, no $5,000 "profit" from today's price
+    expect(sc.withoutStop).toEqual([{ id: "o1", symbol: "EURUSD", side: "buy", pending: true }]);
+  });
+
+  it("counts only one of two linked (OCO) orders: the one that loses more at its stop", () => {
+    const orders = [
+      order("o1", "EURUSD", "buy", 1, 1.105, { stopLoss: 1.103, ocoWith: "o2" }), // −$200 at the stop
+      order("o2", "EURUSD", "sell", 1, 1.095, { stopLoss: 1.1, ocoWith: "o1" }), // −$500 at the stop
+      order("o3", "GBPUSD", "sell", 0.2, 1.26),
+    ];
+    const w = waitingAsTrades(orders, quotes, published("EURUSD", "GBPUSD"));
+    expect(w.trades.map(t => t.id)).toEqual(["o2", "o3"]);
+    expect(w.ocoLeftOut).toEqual([{ id: "o1", symbol: "EURUSD", side: "buy", keptId: "o2" }]);
+    // An order without a stop is the worse one (its loss is not capped)
+    const noStop = waitingAsTrades([order("a", "EURUSD", "buy", 0.1, 1.105, { stopLoss: 1.0, ocoWith: "b" }), order("b", "EURUSD", "sell", 0.1, 1.095, { ocoWith: "a" })], quotes);
+    expect(noStop.trades.map(t => t.id)).toEqual(["b"]);
+    // Without a dollar price, the bigger volume; a partner that is gone leaves the order counted on its own
+    const unpriced = waitingAsTrades([order("x", "AUDCAD", "buy", 0.5, 0.9, { stopLoss: 0.89, ocoWith: "y" }), order("y", "AUDCAD", "sell", 1, 0.88, { stopLoss: 0.89, ocoWith: "x" })], quotes);
+    expect(unpriced.trades.map(t => t.id)).toEqual(["y"]);
+    expect(waitingAsTrades([order("z", "EURUSD", "buy", 1, 1.09, { ocoWith: "gone" })], quotes).trades.map(t => t.id)).toEqual(["z"]);
+  });
+});
+
 describe("terminal: Exposure tab", () => {
   afterEach(cleanup);
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(T0)); });
@@ -139,6 +181,40 @@ describe("terminal: Exposure tab", () => {
     await waitFor(() => expect(within(panel).getByTestId("stop-case-verdict")).toHaveTextContent("the daily loss limit would be broken"));
     expect(within(panel).queryByTestId("exposure-note")).toBeNull();
     expect(within(panel).queryByTestId("stop-case-uncapped")).toBeNull();
+  });
+
+  it("adds waiting orders when the view is switched on, linked orders counted once", async () => {
+    const panel = await setup(async venue => {
+      await venue.place(account.accountId, { symbol: "EURUSD", side: "buy", type: "market", lots: 0.5, stopLoss: 1.075 });
+      const a = await venue.place(account.accountId, { symbol: "GBPUSD", side: "buy", type: "stop", lots: 1, price: 1.26, stopLoss: 1.255 });
+      await venue.place(account.accountId, { symbol: "GBPUSD", side: "sell", type: "stop", lots: 1, price: 1.24, stopLoss: 1.2425, ocoWith: a.state.orders[0].id });
+    });
+    await waitFor(() => expect(within(panel).getByTestId("exposure-EUR")).toBeInTheDocument());
+    expect(within(panel).queryByTestId("exposure-GBP")).toBeNull();
+    const toggle = within(panel).getByTestId("exposure-waiting-toggle");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).toHaveTextContent("If waiting orders fill (2)");
+    await act(async () => { fireEvent.click(toggle); });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(within(panel).getByTestId("exposure-scope")).toHaveTextContent("Your 1 open trade and 1 waiting order (as if filled at the order price) add up to:");
+    expect(within(panel).getByTestId("exposure-GBP")).toHaveTextContent("GBP/USD buy (waiting) 1.00");
+    expect(within(panel).getByTestId("exposure-oco")).toHaveTextContent("(GBP/USD sell left out)");
+    expect(within(panel).getByTestId("stop-case")).toHaveTextContent("If waiting orders fill and every stop loss is hit");
+    // EUR/USD −$250 − $1.75 at its stop; GBP/USD stop buy −$500 − $7 fees: −$758.75 breaks the $500 daily allowance
+    expect(within(panel).getByTestId("stop-case-verdict")).toHaveTextContent("the daily loss limit would be broken");
+    await act(async () => { fireEvent.click(toggle); });
+    expect(within(panel).queryByTestId("exposure-GBP")).toBeNull();
+  });
+
+  it("offers the waiting-order view when no trade is open yet", async () => {
+    const panel = await setup(async venue => {
+      await venue.place(account.accountId, { symbol: "EURUSD", side: "sell", type: "limit", lots: 0.3, price: 1.09 });
+    });
+    await waitFor(() => expect(panel).toHaveTextContent("Your 1 waiting order count here once filled"));
+    await act(async () => { fireEvent.click(within(panel).getByTestId("exposure-waiting-toggle")); });
+    const now = screen.getByTestId("engine-exposure");
+    expect(within(now).getByTestId("exposure-EUR")).toHaveTextContent("Short");
+    expect(within(now).getByTestId("stop-case-uncapped")).toHaveTextContent("None of your trades has no stop loss (EUR/USD sell (waiting))");
   });
 
   it("is honest with no open trades", async () => {
