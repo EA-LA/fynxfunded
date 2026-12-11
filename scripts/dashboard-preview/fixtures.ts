@@ -54,6 +54,23 @@ export const payouts = [
   { id: "pay-ex-1", userId: USER_ID, accountId: OTHER_ACCOUNT, amount: 1240, method: "Bank transfer", status: "paid", requestedAt: iso(now - 20 * DAY), processedAt: iso(now - 18 * DAY) },
 ];
 export const orders = challenges.map((c, i) => ({ id: c.orderId, userId: USER_ID, challengeId: c.id, amount: [499, 279, 159][i], currency: "USD", paymentMethod: "card", status: "paid", createdAt: c.startDate, paidAt: c.startDate, challenge: c.name, accountSize: c.accountSize, phase: c.phase, style: "normal" }));
+orders.push({ id: "ord-4", userId: USER_ID, challengeId: "", amount: 159, currency: "USD", paymentMethod: "card", status: "pending", createdAt: iso(now - 2 * DAY), paidAt: "", challenge: "$25,000 2-phase challenge", accountSize: 25000, phase: "2-phase", style: "normal" } as typeof orders[number]);
 export const users = [{ id: USER_ID, email: "preview@example.com", displayName: "Preview Trader", country: "", emailVerified: true, kycStatus: "verified", provider: "email", createdAt: iso(now - 90 * DAY) }];
 
-export const collections: Record<string, Record<string, unknown>[]> = { challenges, accounts, trades, payouts, orders, users, tickets: [], certificates: [] };
+// Example support tickets: one answered by support, one closed. Fictional wording, preview only.
+export const tickets = [
+  { id: "tkt-example-1", userId: USER_ID, subject: "Payout method change", category: "Payout Question", priority: "medium", status: "waiting", createdAt: iso(now - 4 * DAY), updatedAt: iso(now - 3 * DAY),
+    messages: [
+      { id: "m1", sender: "user", content: "Can I switch my next payout from bank transfer to another method?", timestamp: iso(now - 4 * DAY) },
+      { id: "m2", sender: "admin", content: "Example reply: yes, choose the method when you send the next request. Is there anything else?", timestamp: iso(now - 3 * DAY) },
+    ] },
+  { id: "tkt-example-2", userId: USER_ID, subject: "Account setup: ord-2", category: "Account Issue", priority: "medium", status: "closed", createdAt: iso(now - 12 * DAY), updatedAt: iso(now - 11 * DAY),
+    messages: [{ id: "m3", sender: "user", content: "Please help me check account setup for order ord-2.", timestamp: iso(now - 12 * DAY) }] },
+];
+// Example certificates (fictional preview trader).
+export const certificates = [
+  { id: "cert-example-1", publicVerificationId: "FYNX-EXAMPLE-0001", type: "funded_trader", status: "issued", userId: USER_ID, traderName: "Preview Trader", accountId: OTHER_ACCOUNT, challengeId: "ch-funded-example", challengeType: "$100,000 2-phase challenge", accountSize: 100000, phase: "Funded", issuedAt: iso(now - 30 * DAY), verificationUrl: "" },
+  { id: "cert-example-2", publicVerificationId: "FYNX-EXAMPLE-0002", type: "first_payout", status: "issued", userId: USER_ID, traderName: "Preview Trader", accountId: OTHER_ACCOUNT, challengeId: "ch-funded-example", challengeType: "$100,000 2-phase challenge", accountSize: 100000, phase: "Funded", payoutAmount: 1240, issuedAt: iso(now - 18 * DAY), verificationUrl: "" },
+];
+
+export const collections: Record<string, Record<string, unknown>[]> = { challenges, accounts, trades, payouts, orders, users, tickets, certificates };

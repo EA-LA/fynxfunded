@@ -1,4 +1,4 @@
-// Local preview only: an in-memory stand-in for the Firestore calls the dashboard makes (reads only; writes are ignored).
+// Local preview only: an in-memory stand-in for the Firestore calls the dashboard makes (writes change the in-memory records until reload).
 import { collections } from "./fixtures";
 type Filter = { field: string; op: string; value: unknown };
 type Ref = { name: string; id?: string; filters: Filter[] };
@@ -32,9 +32,9 @@ export function onSnapshot(ref: Ref, next: (s: unknown) => void) {
   const t = setTimeout(() => next(ref.id !== undefined ? doc$(ref) : query$(ref)), 50);
   return () => clearTimeout(t);
 }
-export const updateDoc = async () => undefined;
+export const updateDoc = async (ref: Ref, data: DocumentData) => { const row = (collections[ref.name] ?? []).find(r => r.id === ref.id); if (row) Object.assign(row, data); };
 export const setDoc = async () => undefined;
-export const addDoc = async (ref: Ref) => ({ id: `${ref.name}-preview-${Date.now()}` });
+export const addDoc = async (ref: Ref, data: DocumentData = {}) => { const id = `${ref.name}-preview-${Date.now()}`; (collections[ref.name] ??= []).push({ ...data, id }); return { id }; };
 export type Unsubscribe = () => void;
 export const getDocFromServer = getDoc;
 export const deleteDoc = async () => undefined;

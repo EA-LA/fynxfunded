@@ -12,6 +12,7 @@ import JournalSimulatorCard from "@/components/analytics/JournalSimulatorCard";
 import JournalReplayCard from "@/components/analytics/JournalReplayCard";
 import LongShortCard from "@/components/analytics/LongShortCard";
 import RMultipleCard from "@/components/analytics/RMultipleCard";
+import StopManagementCard from "@/components/analytics/StopManagementCard";
 import GlossaryTip from "@/components/GlossaryTip";
 import { formatProfitFactor } from "@/lib/tradingData";
 import LiveEquityHistoryCard from "@/components/LiveEquityHistoryCard";
@@ -66,6 +67,7 @@ export default function Analytics({ gateway }: { gateway?: TradingGateway } = {}
     <div className="grid gap-5 xl:grid-cols-2"><TradeTimingCard trades={trades} mode={zone} onModeChange={setZone}/><TradingDaysCard trades={trades}/></div>
     <InstrumentSessionCard trades={trades}/>
     <div className="grid gap-5 xl:grid-cols-2"><LongShortCard trades={trades} description="Buy and Sell trades compared across the closed trades in this period."/><RMultipleCard trades={trades}/></div>
+    <StopManagementCard trades={trades}/>
     <JournalSimulatorCard trades={trades} accountSize={data.accountSize} periodLabel={analyticsRangeLabel(range).toLowerCase()}/>
     <JournalReplayCard trades={trades} accountSize={data.accountSize} periodLabel={analyticsRangeLabel(range).toLowerCase()}/>
   </div>

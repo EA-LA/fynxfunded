@@ -3,6 +3,9 @@ import GlossaryTip from "@/components/GlossaryTip";
 import { formatTradeTime, type TimeZoneMode } from "@/lib/tradeTiming";
 import { NOT_RECORDED, signedMoney, tradeDetailSections } from "@/lib/tradeDetail";
 import type { Trade } from "@/lib/tradingData";
+import { Link } from "react-router-dom";
+import { LifeBuoy } from "lucide-react";
+import { tradeSupportLink } from "@/lib/supportTickets";
 
 interface Props {
   trade: Trade | null;
@@ -84,7 +87,10 @@ function TradeDetailBody({ trade: t, zone }: { trade: Trade; zone: TimeZoneMode 
           </div>}
         </dl>
       </section>
-      <p className="text-xs text-muted-foreground">Times in {zone === "utc" ? "UTC" : "your device's time zone"}. Figures come from the trade record; open a support ticket if one looks wrong.</p>
+      <p className="text-xs text-muted-foreground">Times in {zone === "utc" ? "UTC" : "your device's time zone"}. Figures come from the trade record; if one looks wrong, ask support with this trade's details already filled in.</p>
+      <Link to={tradeSupportLink(t)} className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border py-2 text-sm font-medium hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <LifeBuoy size={14} aria-hidden="true" />Ask support about this trade
+      </Link>
     </div>
   );
 }

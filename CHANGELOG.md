@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11 04:25 UTC — [autopilot] Support center with conversations, "ask about this trade", stop-loss review, phone fixes
+
+- Support (https://www.fynxfunded.com/dashboard/support) is now a real help desk: open any ticket to read the whole conversation with FYNX Support, reply to it, mark it as resolved, or reply to a closed ticket to reopen it. Tickets are listed by latest activity with plain statuses (Open, Waiting, Support replied, Closed), an All / Open / Closed filter, and a notice when support has answered. New "Trade Question" category; the support email is now clickable. If tickets cannot be loaded, the page says so instead of looking empty.
+- Trades (https://www.fynxfunded.com/dashboard/trades): the trade detail panel has an "Ask support about this trade" button that opens a ticket already filled in with the pair, side, size, close time, result and trade ID.
+- New "Stop management" card on Analytics (https://www.fynxfunded.com/dashboard/analytics) and on each account's Analysis tab: how often you moved your stop loss to break-even or better, tightened it, widened it or left it, with the result and win rate of each, and a warning when stops were widened. It only uses trades that recorded both stops and says so honestly otherwise; FYNX Trade records both, so it fills in by itself once trading is switched on.
+- Fixed: the "PDF" button on Certificates (https://www.fynxfunded.com/dashboard/certificates) opened a blank tab and showed "Allow pop-ups" instead of the certificate. It now opens the printable certificate.
+- Fixed: on phones, certificate dates were cut off ("Oct 24, 2…").
+- Fixed: on phones, Billing (https://www.fynxfunded.com/dashboard/billing) was a wide table with the amount, status and Pay now / Download PDF buttons off-screen; each order is now its own card.
+
 ## 2026-12-10 18:40 UTC — [autopilot] Trades page: full detail for every trade
 
 - Click any trade on the Trades page (or tap "Trade details" on a phone) to open a detail panel: entry and exit price, how far the price moved, stop loss and take profit when the trade opened and when it closed (with how far the stop was moved), gross result, commission, swap and the net result, money at risk, planned reward-to-risk and the result in R, plus open/close times, who closed it and the trade reference.
