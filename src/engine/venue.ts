@@ -1,4 +1,4 @@
-import { addAlert, archiveHistory, setNotices, cancelOrder, removeAlert, closePosition, closeBy, reversePosition, metrics, modifyOrder, modifyPosition, newAccount, placeOrder, targetReport, targetStop, tick, type EngineContext, type OrderChange, type PositionChange, type Step } from "./core";
+import { addAlert, archiveHistory, setNotices, cancelOrder, removeAlert, closePosition, closeBy, closeByAll, reversePosition, metrics, modifyOrder, modifyPosition, newAccount, placeOrder, targetReport, targetStop, tick, type EngineContext, type OrderChange, type PositionChange, type Step } from "./core";
 import type { AccountMetrics, AccountState, AlertRequest, ArchiveChunk, EngineEvent, HistoryPage, NoticeChange, InstrumentSpec, OrderRequest, Quote, QuoteBook, RuleSet, SwapRates, TargetReport } from "./types";
 import { newsStatus, type NewsState } from "./news";
 import { FOREX_HOURS, isMarketOpen, marketState, scheduleBetween, type MarketState, type Schedule, type TradingHours } from "./hours";
@@ -499,6 +499,8 @@ export class LocalVenue {
   reverse(accountId: string, positionId: string, clientId?: string) { return this.run(accountId, (s, c) => reversePosition(s, positionId, c, clientId), { type: "reverse", positionId }); }
   /** Closes a position against an opposite one on the same pair, without the market (see core `closeBy`). */
   closeBy(accountId: string, positionId: string, oppositeId: string) { return this.run(accountId, (s, c) => closeBy(s, positionId, oppositeId, c), { type: "closeBy", positionId, oppositeId }); }
+  /** Closes every opposite pair of trades on one pair, oldest first, in one all-or-nothing step (see core `closeByAll`). */
+  closeByAll(accountId: string, symbol: string) { return this.run(accountId, (s, c) => closeByAll(s, symbol, c), { type: "closeByAll", symbol }); }
   modify(accountId: string, positionId: string, p: PositionChange) { return this.run(accountId, (s, c) => modifyPosition(s, positionId, p, c), { type: "modify", positionId }); }
   modifyOrder(accountId: string, orderId: string, change: OrderChange) { return this.run(accountId, (s, c) => modifyOrder(s, orderId, change, c), { type: "modifyOrder", orderId }); }
   cancel(accountId: string, orderId: string) { return this.run(accountId, s => cancelOrder(s, orderId), { type: "cancel", orderId }); }

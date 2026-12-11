@@ -50,6 +50,7 @@ export function requestClass(method: string, path: string): RequestClass {
   if (m === "GET" || m === "HEAD") return "read";
   const p = path.split("?")[0].replace(/\/+$/, "");
   if (m === "POST" && /^\/v1\/accounts\/[^/]+\/positions\/[^/]+\/(close|close-by)$/.test(p)) return "reduce";
+  if (m === "POST" && /^\/v1\/accounts\/[^/]+\/close-by-all$/.test(p)) return "reduce";
   if (m === "DELETE" && /^\/v1\/accounts\/[^/]+\/(orders|alerts)\/[^/]+$/.test(p)) return "reduce";
   return "trade";
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 22:40 UTC — [autopilot] FYNX Trade: close all opposite trades on a pair at once
+
+- In the trading terminal's Positions tab, each pair where you hold both buys and sells now gets a "Close opposite EURUSD" (etc.) button next to Close all / winning / losing.
+- Before anything happens it shows every buy-and-sell pair it will close (oldest first), the result of each and in total, how much spread you save compared with closing them at today's prices, and exactly which trades stay open. It stays locked while that market is closed.
+- One tap closes them all in a single step on the trading server, without paying the spread. If any part is refused, nothing is closed.
+- Ready for when the trading server is connected: the new server address is built, tested and documented in the engine readiness guide.
+- See it: https://www.fynxfunded.com/trade/access (Positions tab, with trading connected)
+
 ## 2026-12-11 18:30 UTC — [autopilot] FYNX Trade: "Close by opposite trade"
 
 - FYNX Trade terminal (https://www.fynxfunded.com/trade/access → Positions → edit a trade): when you hold a buy and a sell on the same pair, a new "Close by opposite trade" button closes them against each other in one step, without paying the spread twice.

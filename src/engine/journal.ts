@@ -43,6 +43,7 @@ export type JournalCommand =
   | { type: "close"; positionId: string; lots?: number }
   | { type: "reverse"; positionId: string }
   | { type: "closeBy"; positionId: string; oppositeId: string }
+  | { type: "closeByAll"; symbol: string }
   | { type: "modify"; positionId: string }
   | { type: "modifyOrder"; orderId: string }
   | { type: "cancel"; orderId: string };
@@ -199,6 +200,10 @@ export function refusalEntry(command: JournalCommand, error: { code: string; mes
     const sym = typeof o.symbol === "string" ? o.symbol : "?";
     const price = o.type !== "market" && typeof o.price === "number" && Number.isFinite(o.price) ? ` at ${o.price.toFixed(digits(sym))}` : "";
     what = `${o.side} ${o.type} ${typeof o.lots === "number" && Number.isFinite(o.lots) ? lots(o.lots) : "?"} ${sym}${price}`;
+    symbol = /^[A-Z]{6}$/.test(sym) ? sym : undefined;
+  } else if (command.type === "closeByAll") {
+    const sym = typeof command.symbol === "string" ? command.symbol : "?";
+    what = `closing all opposite ${sym} trades against each other`;
     symbol = /^[A-Z]{6}$/.test(sym) ? sym : undefined;
   } else if (command.type === "close" || command.type === "modify" || command.type === "reverse" || command.type === "closeBy") {
     const p = state.positions.find(x => x.id === command.positionId);

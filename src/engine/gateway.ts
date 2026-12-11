@@ -232,6 +232,13 @@ export interface TradingGateway {
    * paused, like a close.
    */
   closeBy(accountId: string, positionId: string, oppositeId: string): Promise<Snapshot>;
+  /**
+   * "Multiple close by": closes every opposite pair of trades on `symbol`
+   * against each other, oldest first, in one all-or-nothing step, until only
+   * one direction (or nothing) is left. Reduces risk, so it works while new
+   * trading is paused, like a close.
+   */
+  closeByAll(accountId: string, symbol: string): Promise<Snapshot>;
   modifyPosition(accountId: string, positionId: string, protection: PositionChange): Promise<Snapshot>;
   /** Changes the price, stop loss or take profit of a pending order (null removes a level). */
   modifyOrder(accountId: string, orderId: string, change: OrderChange): Promise<Snapshot>;
@@ -301,6 +308,7 @@ export class DisconnectedGateway implements TradingGateway {
   closePosition() { return this.fail(); }
   reversePosition() { return this.fail(); }
   closeBy() { return this.fail(); }
+  closeByAll() { return this.fail(); }
   modifyPosition() { return this.fail(); }
   modifyOrder() { return this.fail(); }
   cancelOrder() { return this.fail(); }
@@ -429,6 +437,7 @@ export class HttpGateway implements TradingGateway {
   closePosition(id: string, positionId: string, lots?: number) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/close`, lots === undefined ? {} : { lots }); }
   reversePosition(id: string, positionId: string, clientId?: string) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/reverse`, {}, clientId); }
   closeBy(id: string, positionId: string, oppositeId: string) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/close-by`, { oppositeId }); }
+  closeByAll(id: string, symbol: string) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/close-by-all`, { symbol }); }
   modifyPosition(id: string, positionId: string, protection: PositionChange) { return this.call<Snapshot>("PATCH", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}`, protection); }
   modifyOrder(id: string, orderId: string, change: OrderChange) { return this.call<Snapshot>("PATCH", `/v1/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(orderId)}`, change); }
   cancelOrder(id: string, orderId: string) { return this.call<Snapshot>("DELETE", `/v1/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(orderId)}`); }
@@ -455,6 +464,7 @@ export class LocalGatewayAdapter implements TradingGateway {
   closePosition(id: string, positionId: string, lots?: number) { return this.venue.close(id, positionId, lots); }
   async reversePosition(id: string, positionId: string, clientId?: string) { this.refuseWhilePaused(); return this.venue.reverse(id, positionId, clientId); }
   closeBy(id: string, positionId: string, oppositeId: string) { return this.venue.closeBy(id, positionId, oppositeId); }
+  closeByAll(id: string, symbol: string) { return this.venue.closeByAll(id, symbol); }
   async modifyPosition(id: string, positionId: string, p: PositionChange) { this.refuseWhilePaused(); return this.venue.modify(id, positionId, p); }
   async modifyOrder(id: string, orderId: string, change: OrderChange) { this.refuseWhilePaused(); return this.venue.modifyOrder(id, orderId, change); }
   cancelOrder(id: string, orderId: string) { return this.venue.cancel(id, orderId); }

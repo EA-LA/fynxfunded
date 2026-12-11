@@ -482,6 +482,43 @@ export function closeBy(state: AccountState, positionId: string, oppositeId: str
   return { state: { ...two.state, sequence: state.sequence + 1 }, events: [...one.events, ...two.events] };
 }
 
+/** Oldest first; same opening time: by id, so the order is always the same. */
+const oldestFirst = (a: Position, b: Position) => a.openedAt - b.openedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/**
+ * "Multiple close by": closes every opposite pair of trades on one pair in a
+ * single step, oldest first, until only one direction is left (or nothing).
+ * Each round takes the oldest open buy and the oldest open sell and closes
+ * them against each other exactly like `closeBy` (the older of the two
+ * carries the result and closes at the entry of the other; the smaller
+ * volume closes on both, the larger keeps the rest for the next round). The
+ * total result is the same whichever pairing is used; oldest first makes it
+ * predictable and matches the terminal preview (`closeByAllPlan`).
+ *
+ * All or nothing: if any round is refused nothing is closed. Needs an active
+ * account and an open market for the pair. Refused with `bad_close_by` when
+ * the pair has no buy and sell open at the same time, so a retry after a
+ * full success changes nothing.
+ */
+export function closeByAll(state: AccountState, symbol: string, ctx: EngineContext): Step {
+  assertActive(state);
+  if (typeof symbol !== "string" || !/^[A-Z]{6}$/.test(symbol)) throw new EngineError("bad_request", "Choose the pair whose opposite trades should close.");
+  let step: Step = { state, events: [] };
+  for (let round = 0; ; round++) {
+    const open = step.state.positions.filter(p => p.symbol === symbol);
+    const buy = open.filter(p => p.side === "buy").sort(oldestFirst)[0];
+    const sell = open.filter(p => p.side === "sell").sort(oldestFirst)[0];
+    if (!buy || !sell) {
+      if (round === 0) throw new EngineError("bad_close_by", `No buy and sell trades are open on ${symbol} at the same time, so there is nothing to close by.`);
+      break;
+    }
+    const [a, b] = oldestFirst(buy, sell) <= 0 ? [buy, sell] : [sell, buy];
+    const next = closeBy(step.state, a.id, b.id, ctx);
+    step = { state: next.state, events: [...step.events, ...next.events] };
+  }
+  return { state: { ...step.state, sequence: state.sequence + 1 }, events: step.events };
+}
+
 /** Earliest and latest expiry the engine accepts for a pending order, counted from now. */
 export const EXPIRY_MIN_MS = 60_000;
 export const EXPIRY_MAX_MS = 366 * 86_400_000;
