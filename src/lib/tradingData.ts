@@ -30,6 +30,7 @@ export const CLOSE_REASON_LABELS: Record<string, string> = {
   weekend_close: "Closed before the weekend",
   stop_out: "Margin stop out",
   partial_take_profit: "Partial take profit",
+  close_by: "Closed against opposite trade",
 };
 
 export function mapClosedTrade(id: string, data: DocumentData): Trade | null {

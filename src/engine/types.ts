@@ -8,7 +8,7 @@ import type { TradingHours } from "./hours";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
-export type CloseReason = "manual" | "stop_loss" | "take_profit" | "daily_loss_limit" | "maximum_loss_limit" | "target_reached" | "weekend_close" | "stop_out" | "partial_take_profit";
+export type CloseReason = "manual" | "stop_loss" | "take_profit" | "daily_loss_limit" | "maximum_loss_limit" | "target_reached" | "weekend_close" | "stop_out" | "partial_take_profit" | "close_by";
 
 import type { SpreadRule } from "./spread";
 import type { JournalEntry } from "./journal";
@@ -287,6 +287,8 @@ export interface Deal {
   stopLoss?: number;
   /** Take profit on the position when it closed. Missing when none was set. */
   takeProfit?: number;
+  /** For reason `close_by`: the opposite position this one was closed against. */
+  closedBy?: string;
 }
 
 export interface RuleSet {

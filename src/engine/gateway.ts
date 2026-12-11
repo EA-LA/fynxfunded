@@ -225,6 +225,13 @@ export interface TradingGateway {
    * sent as the Idempotency-Key so a retry never reverses twice.
    */
   reversePosition(accountId: string, positionId: string, clientId?: string): Promise<Snapshot>;
+  /**
+   * Closes a position against an opposite trade on the same pair ("close
+   * by"): the overlapping lots of both close at once at the two entry prices,
+   * without paying the spread. Reduces risk, so it works while new trading is
+   * paused, like a close.
+   */
+  closeBy(accountId: string, positionId: string, oppositeId: string): Promise<Snapshot>;
   modifyPosition(accountId: string, positionId: string, protection: PositionChange): Promise<Snapshot>;
   /** Changes the price, stop loss or take profit of a pending order (null removes a level). */
   modifyOrder(accountId: string, orderId: string, change: OrderChange): Promise<Snapshot>;
@@ -247,7 +254,7 @@ export interface TradingGateway {
 }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const CLOSE_REASONS = new Set<string>(["manual", "stop_loss", "take_profit", "daily_loss_limit", "maximum_loss_limit", "target_reached", "weekend_close", "stop_out", "partial_take_profit"] satisfies CloseReason[]);
+const CLOSE_REASONS = new Set<string>(["manual", "stop_loss", "take_profit", "daily_loss_limit", "maximum_loss_limit", "target_reached", "weekend_close", "stop_out", "partial_take_profit", "close_by"] satisfies CloseReason[]);
 function validDeal(d: unknown): d is Deal {
   if (typeof d !== "object" || d === null) return false;
   const x = d as Record<string, unknown>;
@@ -256,7 +263,8 @@ function validDeal(d: unknown): d is Deal {
     && finite(x.openedAt) && finite(x.closedAt) && finite(x.grossProfit) && finite(x.commission) && finite(x.netProfit)
     && (x.swap === undefined || finite(x.swap)) && typeof x.reason === "string" && CLOSE_REASONS.has(x.reason)
     && (x.entryRisk === undefined || validEntryRisk(x.entryRisk))
-    && (x.stopLoss === undefined || (finite(x.stopLoss) && x.stopLoss > 0)) && (x.takeProfit === undefined || (finite(x.takeProfit) && x.takeProfit > 0));
+    && (x.stopLoss === undefined || (finite(x.stopLoss) && x.stopLoss > 0)) && (x.takeProfit === undefined || (finite(x.takeProfit) && x.takeProfit > 0))
+    && (x.closedBy === undefined || (typeof x.closedBy === "string" && x.closedBy.length > 0 && x.closedBy.length <= 100));
 }
 
 /** Entry risk on a deal or position: stop loss, optional take profit, dollars at risk and the opening balance. */
@@ -292,6 +300,7 @@ export class DisconnectedGateway implements TradingGateway {
   placeOrder() { return this.fail(); }
   closePosition() { return this.fail(); }
   reversePosition() { return this.fail(); }
+  closeBy() { return this.fail(); }
   modifyPosition() { return this.fail(); }
   modifyOrder() { return this.fail(); }
   cancelOrder() { return this.fail(); }
@@ -419,6 +428,7 @@ export class HttpGateway implements TradingGateway {
   placeOrder(id: string, order: OrderRequest) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/orders`, order, order.clientId); }
   closePosition(id: string, positionId: string, lots?: number) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/close`, lots === undefined ? {} : { lots }); }
   reversePosition(id: string, positionId: string, clientId?: string) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/reverse`, {}, clientId); }
+  closeBy(id: string, positionId: string, oppositeId: string) { return this.call<Snapshot>("POST", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}/close-by`, { oppositeId }); }
   modifyPosition(id: string, positionId: string, protection: PositionChange) { return this.call<Snapshot>("PATCH", `/v1/accounts/${encodeURIComponent(id)}/positions/${encodeURIComponent(positionId)}`, protection); }
   modifyOrder(id: string, orderId: string, change: OrderChange) { return this.call<Snapshot>("PATCH", `/v1/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(orderId)}`, change); }
   cancelOrder(id: string, orderId: string) { return this.call<Snapshot>("DELETE", `/v1/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(orderId)}`); }
@@ -444,6 +454,7 @@ export class LocalGatewayAdapter implements TradingGateway {
   async placeOrder(id: string, order: OrderRequest) { this.refuseWhilePaused(); return this.venue.place(id, order); }
   closePosition(id: string, positionId: string, lots?: number) { return this.venue.close(id, positionId, lots); }
   async reversePosition(id: string, positionId: string, clientId?: string) { this.refuseWhilePaused(); return this.venue.reverse(id, positionId, clientId); }
+  closeBy(id: string, positionId: string, oppositeId: string) { return this.venue.closeBy(id, positionId, oppositeId); }
   async modifyPosition(id: string, positionId: string, p: PositionChange) { this.refuseWhilePaused(); return this.venue.modify(id, positionId, p); }
   async modifyOrder(id: string, orderId: string, change: OrderChange) { this.refuseWhilePaused(); return this.venue.modifyOrder(id, orderId, change); }
   cancelOrder(id: string, orderId: string) { return this.venue.cancel(id, orderId); }

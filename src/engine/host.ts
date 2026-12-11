@@ -274,7 +274,7 @@ export async function handleEngineRequest(req: HostRequest, opts: HostOptions): 
       return { status: 200, body: { ...opts.status(), ...(p ? { paused: { reason: p.reason, since: p.since, until: p.until, ...(p.holdPending ? { holdPending: true } : {}) } } : {}), markets: opts.venue.markets(), instruments: opts.venue.conditions(), schedule: opts.venue.schedule(), dayRanges: opts.venue.dayRanges(), ...(news ? { news } : {}) } };
     }
 
-    const m = /^\/v1\/accounts\/([^/]+)(?:\/(orders|positions|history|alerts|notices)(?:\/([^/]+)(?:\/(close|reverse))?)?)?$/.exec(path);
+    const m = /^\/v1\/accounts\/([^/]+)(?:\/(orders|positions|history|alerts|notices)(?:\/([^/]+)(?:\/(close|close-by|reverse))?)?)?$/.exec(path);
     if (!m) return fail("not_found", "Unknown address.");
     const [, rawAccount, collection, rawItem, action] = m;
     const accountId = decodeURIComponent(rawAccount), itemId = rawItem === undefined ? undefined : decodeURIComponent(rawItem);
@@ -318,6 +318,13 @@ export async function handleEngineRequest(req: HostRequest, opts: HostOptions): 
       const body = req.body === undefined ? {} : req.body;
       if (!isObject(body) || Object.keys(body).some(k => k !== "lots")) throw new EngineError("bad_request", "Send { lots } or an empty body.");
       return ok(await opts.venue.close(accountId, itemId, num(body.lots, "lots")));
+    }
+    // Close by an opposite trade only reduces risk: like a close it works while paused and before trading is switched on.
+    if (collection === "positions" && itemId && action === "close-by") {
+      if (method !== "POST") return fail("method_not_allowed", "Use POST.");
+      const body = req.body;
+      if (!isObject(body) || Object.keys(body).some(k => k !== "oppositeId") || typeof body.oppositeId !== "string" || !body.oppositeId || body.oppositeId.length > 100) throw new EngineError("bad_request", "Send { oppositeId }: the id of the opposite trade on the same pair.");
+      return ok(await opts.venue.closeBy(accountId, itemId, body.oppositeId));
     }
     if (collection === "positions" && itemId && action === "reverse") {
       if (method !== "POST") return fail("method_not_allowed", "Use POST.");

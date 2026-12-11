@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 18:30 UTC — [autopilot] FYNX Trade: "Close by opposite trade"
+
+- FYNX Trade terminal (https://www.fynxfunded.com/trade/access → Positions → edit a trade): when you hold a buy and a sell on the same pair, a new "Close by opposite trade" button closes them against each other in one step, without paying the spread twice.
+- Before you confirm it shows which opposite trade (pick one if there are several), how many lots close, the result of the pair, what closing both at today's prices would give instead, the spread you save, and which trade stays open with how many lots.
+- The trade history, journal, daily statement and the dashboard's trade records name these closes "Closed against opposite trade".
+- Ready for the trading server: the engine, the server program and its web address for this are built and tested; like a normal close it also works while new trading is paused, because it only reduces risk. Nothing changes on the live site until the owner connects the engine and switches trading on.
+- The local preview of the dashboard now also opens the terminal at /trade/access with example trades (preview only, never deployed).
+
 ## 2026-12-11 14:23 UTC — [autopilot] Dashboard: trading calendar; FYNX Trade remembers the "If waiting orders fill" view
 
 - Dashboard Analytics (https://www.fynxfunded.com/dashboard/analytics) and each account's Analysis tab (My Accounts → open an account → Analysis) have a new "Trading calendar": a month view where each day shows your closed result and number of trades, green for an up day and red for a down day, with a total for every week.

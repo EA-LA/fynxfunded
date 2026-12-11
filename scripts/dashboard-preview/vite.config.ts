@@ -1,5 +1,5 @@
 // Local preview of the signed-in FYNX Funded dashboard with example records and a simulated FYNX Trade engine:
-// `npx vite --config scripts/dashboard-preview/vite.config.ts`, then open http://127.0.0.1:5198/dashboard
+// `npx vite --config scripts/dashboard-preview/vite.config.ts`, then open http://127.0.0.1:5198/dashboard (terminal: /trade/access)
 // Never deployed: the production build only uses the root index.html. Nothing here talks to Firebase or the trading server.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";

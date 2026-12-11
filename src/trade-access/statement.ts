@@ -55,6 +55,7 @@ const REASONS: Record<string, string> = {
   weekend_close: "Closed before the weekend",
   stop_out: "Margin stop out",
   partial_take_profit: "Partial take profit",
+  close_by: "Closed against opposite trade",
 };
 
 /** Plain name for how a trade closed. */

@@ -7,6 +7,7 @@ import type { EngineHandle } from './useEngine';
 import { closedSentence, type PairMarket } from './market-hours';
 import { editorRiskProblem, tradeRiskFromSnapshot } from './trade-risk';
 import { reverseBlocked } from './reverse';
+import { closeByCandidates, closeByPreview } from './close-by';
 
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(n);
 const signedPips = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(1)} pips`;
@@ -89,6 +90,18 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
     if (closed || reverseBlock) return;
     const ok = await engine.run(g => g.reversePosition(snapshot.state.accountId, p.id, reverseKey));
     if (ok) onDone(`Reversed ${p.symbol} ${p.id}: closed ${p.lots.toFixed(2)} lots ${p.side.toUpperCase()} and opened ${p.lots.toFixed(2)} lots ${newSide.toUpperCase()} at ${closing === undefined ? 'the market price' : closing.toFixed(digits)}. Set a stop loss on the new trade.`);
+  };
+
+  // Close by: close against an opposite trade on the same pair, at the two entry prices (no spread).
+  const opposites = closeByCandidates(p, snapshot.state.positions);
+  const [closeByOpen, setCloseByOpen] = useState(false);
+  const [closeById, setCloseById] = useState('');
+  const opposite = opposites.find(x => x.id === closeById) ?? opposites[0];
+  const byPreview = pair && opposite ? closeByPreview(pair, p, opposite, snapshot.quotes) : null;
+  const doCloseBy = async () => {
+    if (closed || !opposite || !byPreview) return;
+    const ok = await engine.run(g => g.closeBy(snapshot.state.accountId, p.id, opposite.id));
+    if (ok) onDone(`Closed ${byPreview.lots.toFixed(2)} lots ${p.side.toUpperCase()} #${p.id} against ${byPreview.lots.toFixed(2)} lots ${opposite.side.toUpperCase()} #${opposite.id} on ${p.symbol}${byPreview.dollars === null ? '' : `: ${money(byPreview.dollars)} before commission`}.${byPreview.left ? ` #${byPreview.left.id} stays open with ${byPreview.left.lots.toFixed(2)} lots.` : ' Both trades are closed.'}`);
   };
 
   const save = async () => {
@@ -187,8 +200,28 @@ export default function PositionEditor({ position: p, snapshot, engine, onDone, 
         <button type="button" disabled={engine.busy || closed || p.lots <= 0.01} onClick={() => void closePart()} className="shrink-0 rounded-md border px-2 py-1 hover:bg-secondary disabled:opacity-50">Close part</button>
       </div>
       <button type="button" data-testid="reverse-open" disabled={engine.busy || closed} aria-expanded={reverseOpen} onClick={() => { setReverseOpen(o => !o); setReverseKey(`rev-${p.id}-${Date.now().toString(36)}`); }} className="rounded-md border px-3 py-1 hover:bg-secondary disabled:opacity-50">Reverse to {newSide.toUpperCase()}</button>
+      {opposites.length > 0 && <button type="button" data-testid="close-by-open" disabled={engine.busy || closed} aria-expanded={closeByOpen} onClick={() => setCloseByOpen(o => !o)} className="rounded-md border px-3 py-1 hover:bg-secondary disabled:opacity-50">Close by opposite trade</button>}
       <button type="button" onClick={() => onDone('')} className="rounded-md border px-3 py-1 hover:bg-secondary">Cancel</button>
     </div>
+    {closeByOpen && opposite && <div data-testid="close-by-confirm" role="group" aria-label={`Close ${p.symbol} position ${p.id} by an opposite trade`} className="space-y-2 rounded-md border border-primary/40 bg-background p-3 md:col-span-3">
+      <p className="font-semibold text-foreground">Close against an opposite {p.symbol} trade?</p>
+      <fieldset className="space-y-1">
+        <legend className="text-muted-foreground">Opposite trade</legend>
+        {opposites.map(o => <label key={o.id} className="flex items-center gap-2 font-mono text-foreground">
+          <input type="radio" name={`${id}-by`} value={o.id} checked={o.id === opposite.id} onChange={() => setCloseById(o.id)} />
+          #{o.id} {o.side.toUpperCase()} {o.lots.toFixed(2)} lots at {o.entryPrice.toFixed(digits)}
+        </label>)}
+      </fieldset>
+      {byPreview && <ul data-testid="close-by-preview" className="list-disc space-y-1 pl-4 text-muted-foreground">
+        <li>Closes {byPreview.lots.toFixed(2)} lots of both trades at once, without the market: this {p.side.toUpperCase()} at <span className="font-mono text-foreground">{opposite.entryPrice.toFixed(digits)}</span> (the entry of #{opposite.id}).</li>
+        <li>Result of the pair: <span className={byPreview.dollars !== null && byPreview.dollars < 0 ? 'text-red-500' : 'text-emerald-500'}>{byPreview.dollars === null ? '—' : money(byPreview.dollars)}</span> ({signedPips(byPreview.pips)}) before commission, the distance between the two entries.{byPreview.saved !== null && byPreview.saved > 0 && <> Closing both at today&apos;s bid and ask would give {byPreview.atMarket === null ? '—' : money(byPreview.atMarket)}: close by saves about <span className="text-emerald-500">{money(byPreview.saved)}</span> of spread.</>}</li>
+        <li>{byPreview.left ? <>#{byPreview.left.id} stays open with {byPreview.left.lots.toFixed(2)} lots {byPreview.left.side.toUpperCase()} and keeps its stop loss and take profit.</> : 'Both trades close in full.'} Closing commission and swap are charged as for any close.</li>
+      </ul>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" data-testid="close-by-confirm-button" disabled={engine.busy || closed || !byPreview} onClick={() => void doCloseBy()} className="rounded-md bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">Confirm: close {byPreview?.lots.toFixed(2) ?? ''} lots against #{opposite.id}</button>
+        <button type="button" onClick={() => setCloseByOpen(false)} className="rounded-md border px-3 py-1 hover:bg-secondary">Keep both</button>
+      </div>
+    </div>}
     {reverseOpen && <div data-testid="reverse-confirm" role="group" aria-label={`Reverse ${p.symbol} position ${p.id}`} className="space-y-2 rounded-md border border-primary/40 bg-background p-3 md:col-span-3">
       <p className="font-semibold text-foreground">Reverse this trade?</p>
       <ul className="list-disc space-y-1 pl-4 text-muted-foreground">

@@ -42,6 +42,7 @@ export type JournalCommand =
   | { type: "place"; order: OrderRequest }
   | { type: "close"; positionId: string; lots?: number }
   | { type: "reverse"; positionId: string }
+  | { type: "closeBy"; positionId: string; oppositeId: string }
   | { type: "modify"; positionId: string }
   | { type: "modifyOrder"; orderId: string }
   | { type: "cancel"; orderId: string };
@@ -68,6 +69,7 @@ const REASONS: Record<CloseReason, string> = {
   weekend_close: "closed before the market's weekend close (account rule)",
   stop_out: "margin stop out",
   partial_take_profit: "partial take profit hit",
+  close_by: "closed by you against an opposite trade",
 };
 export const closeReasonText = (r: CloseReason) => REASONS[r] ?? r;
 
@@ -144,7 +146,7 @@ export function journalFor(events: EngineEvent[], before: AccountState, after: A
       case "position_closed": {
         const d: Deal = e.deal, left = after.positions.find(p => p.id === d.positionId);
         const what = left ? `Closed ${lots(d.lots)} of ${lots(d.lots + left.lots)} lots of #${d.positionId} ${d.side} ${d.symbol}` : `Closed #${d.positionId} ${d.side} ${lots(d.lots)} ${d.symbol}`;
-        push("trade", `${what} at ${d.exitPrice.toFixed(digits(d.symbol))} (opened at ${d.entryPrice.toFixed(digits(d.symbol))}): ${journalMoney(d.netProfit)} net, ${closeReasonText(d.reason)}.`, d.symbol, d.positionId);
+        push("trade", `${what} at ${d.exitPrice.toFixed(digits(d.symbol))} (opened at ${d.entryPrice.toFixed(digits(d.symbol))}): ${journalMoney(d.netProfit)} net, ${d.reason === "close_by" && d.closedBy ? `closed by you against #${d.closedBy}` : closeReasonText(d.reason)}.`, d.symbol, d.positionId);
         break;
       }
       case "account_breached":
@@ -198,9 +200,9 @@ export function refusalEntry(command: JournalCommand, error: { code: string; mes
     const price = o.type !== "market" && typeof o.price === "number" && Number.isFinite(o.price) ? ` at ${o.price.toFixed(digits(sym))}` : "";
     what = `${o.side} ${o.type} ${typeof o.lots === "number" && Number.isFinite(o.lots) ? lots(o.lots) : "?"} ${sym}${price}`;
     symbol = /^[A-Z]{6}$/.test(sym) ? sym : undefined;
-  } else if (command.type === "close" || command.type === "modify" || command.type === "reverse") {
+  } else if (command.type === "close" || command.type === "modify" || command.type === "reverse" || command.type === "closeBy") {
     const p = state.positions.find(x => x.id === command.positionId);
-    what = `${command.type === "close" ? (command.lots !== undefined ? `closing ${lots(command.lots)} lots of` : "closing") : command.type === "reverse" ? "reversing" : "changing"} position #${command.positionId}${p ? ` ${positionName(p)}` : ""}`;
+    what = `${command.type === "close" ? (command.lots !== undefined ? `closing ${lots(command.lots)} lots of` : "closing") : command.type === "reverse" ? "reversing" : command.type === "closeBy" ? "closing" : "changing"} position #${command.positionId}${p ? ` ${positionName(p)}` : ""}${command.type === "closeBy" ? ` against #${command.oppositeId}` : ""}`;
     symbol = p?.symbol; ref = command.positionId;
   } else {
     const o = state.orders.find(x => x.id === command.orderId);

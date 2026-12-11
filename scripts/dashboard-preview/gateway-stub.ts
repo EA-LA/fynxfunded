@@ -16,6 +16,7 @@ push(); setInterval(push, 1000);
 export const ready = (async () => {
   await venue.open(FYNX_TRADE_ACCOUNT);
   await venue.place(FYNX_TRADE_ACCOUNT, { symbol: "EURUSD", side: "buy", type: "market", lots: 1, stopLoss: +(mids.EURUSD - 0.0025).toFixed(5) });
+  await venue.place(FYNX_TRADE_ACCOUNT, { symbol: "EURUSD", side: "sell", type: "market", lots: 0.4 });
   const c = await venue.place(FYNX_TRADE_ACCOUNT, { symbol: "GBPUSD", side: "sell", type: "market", lots: 2 });
   await venue.close(FYNX_TRADE_ACCOUNT, c.state.positions.find(p => p.symbol === "GBPUSD")!.id);
 })();

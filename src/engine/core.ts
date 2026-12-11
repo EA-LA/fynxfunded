@@ -441,6 +441,47 @@ export function reversePosition(state: AccountState, positionId: string, ctx: En
   return { state: opened.state, events: [...closed.events, ...opened.events] };
 }
 
+/**
+ * Closes a position against an opposite position on the same pair ("close
+ * by"): the overlapping volume of both closes at once without touching the
+ * market, so no spread is paid on either close. The result of the pair is
+ * the distance between the two entry prices: `positionId` closes at the
+ * entry price of `oppositeId` (it carries the whole result), and the
+ * overlapping lots of `oppositeId` close at their own entry price (gross 0).
+ * Closing commission and the swap of the closed lots are charged as for any
+ * close. When the volumes differ, the larger position keeps the lots left
+ * over with its stop loss, take profit and other settings; the smaller one
+ * is always closed in full, so a retried request finds it gone and changes
+ * nothing.
+ *
+ * Needs an active account and an open market for the pair (both trades are
+ * on it), like any close. No new trade is opened, so the rules for new
+ * orders (margin, hedging, stop loss required, exposure limits) do not
+ * apply.
+ */
+export function closeBy(state: AccountState, positionId: string, oppositeId: string, ctx: EngineContext): Step {
+  assertActive(state);
+  if (typeof oppositeId !== "string" || !oppositeId) throw new EngineError("bad_request", "Choose the opposite trade to close against.");
+  const a = state.positions.find(x => x.id === positionId);
+  if (!a) throw new EngineError("no_position", "That position is not open.");
+  if (oppositeId === positionId) throw new EngineError("bad_close_by", "A trade cannot be closed against itself.");
+  const b = state.positions.find(x => x.id === oppositeId);
+  if (!b) throw new EngineError("no_position", `Trade #${oppositeId} is no longer open.`);
+  if (b.symbol !== a.symbol) throw new EngineError("bad_close_by", `Trade #${b.id} is on ${b.symbol}, not ${a.symbol}. Close by needs two trades on the same pair.`);
+  if (b.side === a.side) throw new EngineError("bad_close_by", `Trade #${b.id} is also a ${a.side}. Close by needs a buy and a sell on the same pair.`);
+  assertMarketOpen(spec(ctx, a.symbol), ctx.now);
+  const lots = Math.min(a.lots, b.lots);
+  const tag = (step: Step, other: string): Step => {
+    const deal = step.state.history[step.state.history.length - 1];
+    // A trade closed at its own entry has a gross result of exactly 0 (never "-0").
+    const tagged = { ...deal, grossProfit: deal.grossProfit || 0, netProfit: deal.netProfit || 0, closedBy: other };
+    return { state: { ...step.state, history: [...step.state.history.slice(0, -1), tagged] }, events: step.events.map(e => (e.type === "position_closed" ? { ...e, deal: tagged } : e)) };
+  };
+  const one = tag(closeAt(state, ctx, a.id, lots, b.entryPrice, "close_by"), b.id);
+  const two = tag(closeAt(one.state, ctx, b.id, lots, b.entryPrice, "close_by"), a.id);
+  return { state: { ...two.state, sequence: state.sequence + 1 }, events: [...one.events, ...two.events] };
+}
+
 /** Earliest and latest expiry the engine accepts for a pending order, counted from now. */
 export const EXPIRY_MIN_MS = 60_000;
 export const EXPIRY_MAX_MS = 366 * 86_400_000;
