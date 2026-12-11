@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-11 06:40 UTC — [autopilot] FYNX Trade: new "Exposure" tab (what your trades add up to, and the worst case at your stops)
+
+- The FYNX Trade terminal (https://www.fynxfunded.com/trade/access) has a new "Exposure" tab next to History. It shows what all open trades add up to per currency: for example a EUR/USD buy and a GBP/USD buy are both bets against the US dollar. Each currency shows long or short, the amount, its value in dollars, its share of the total and which trades make it up.
+- When two or more different pairs are really the same bet on one currency, a plain warning says so ("…are both short the US Dollar: one move in the US Dollar moves them together").
+- "If every stop loss is hit": what the account's equity would be if every stop were hit, including swap and the closing commission, compared with the nearer loss limit. It says how much room would be left, or clearly warns that the stops together would break the limit and close the account. Trades with no stop loss are named, because their loss is not capped.
+- Works on phones (Trade tab → Exposure) and desktop. It only reads the account; it never sends an order. It fills in by itself once the trading engine is connected and is empty-but-honest until then.
+
 ## 2026-12-11 04:25 UTC — [autopilot] Support center with conversations, "ask about this trade", stop-loss review, phone fixes
 
 - Support (https://www.fynxfunded.com/dashboard/support) is now a real help desk: open any ticket to read the whole conversation with FYNX Support, reply to it, mark it as resolved, or reply to a closed ticket to reopen it. Tickets are listed by latest activity with plain statuses (Open, Waiting, Support replied, Closed), an All / Open / Closed filter, and a notice when support has answered. New "Trade Question" category; the support email is now clickable. If tickets cannot be loaded, the page says so instead of looking empty.

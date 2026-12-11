@@ -117,7 +117,9 @@ describe("terminal: equity moves with the live prices", () => {
 
   it("without the stream the figures are the server's and not marked live", async () => {
     const { venue } = await venueWith([{ symbol: "EURUSD", side: "buy", lots: 1 }], [q("EURUSD", 1.08)]);
-    const { result } = renderHook(() => useEngine("acc_1", new LocalGatewayAdapter(venue), { pollMs: 60_000 }));
+    // One gateway for the whole hook (a new one on every render restarts the status and snapshot loads, which made this test flaky).
+    const gw = new LocalGatewayAdapter(venue);
+    const { result } = renderHook(() => useEngine("acc_1", gw, { pollMs: 60_000 }));
     await waitFor(() => expect(result.current.snapshot).not.toBeNull());
     expect(result.current.liveFigures).toBe(false);
   });
