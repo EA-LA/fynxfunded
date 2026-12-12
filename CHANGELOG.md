@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-12 08:20 UTC — [autopilot] Analytics: choose which account to analyse
+
+- The Analytics page now has an "Account" menu at the top. Traders with more than one account can pick which one the whole page looks at (each shown with its reference, size and stage: funded and in-evaluation accounts first, ended ones last). Before, Analytics always showed only the first live account.
+- The chosen account stays in the page address, so a reload or a shared bookmark opens the same account. The "Analytics" shortcut on the dashboard home now opens that account's analytics directly.
+- For a FYNX Trade account, the Trading calendar on Analytics now also has the "Equity with open trades" view (each day's real equity move, open trades and swap included), and the balance and equity chart starts on the same account.
+- Ready for when the trading server is connected: it uses the end-of-day records the server already writes; nothing to switch on. Accounts on other platforms are unchanged and never ask the trading server.
+- See it: https://www.fynxfunded.com/dashboard/analytics
+
 ## 2026-12-12 02:30 UTC — [autopilot] Trading calendar: see each day's equity with open trades
 
 - On an account's page (Analysis tab), the Trading calendar of a FYNX Trade account now has a switch: "Closed trades" (as before) or "Equity with open trades".

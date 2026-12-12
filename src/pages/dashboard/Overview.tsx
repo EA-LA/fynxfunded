@@ -219,7 +219,7 @@ function AccountTools({ challenge, tradeAccountId = null }: { challenge: Challen
     tradeAccountId
       ? { to: `/trade/access?account=${encodeURIComponent(tradeAccountId)}`, label: "FYNX Trade terminal", hint: "This account's charts, order ticket and positions" }
       : { to: "/trade/access", label: "FYNX Trade terminal", hint: "Charts, order ticket and positions" },
-    { to: "/dashboard/analytics", label: "Analytics", hint: "Win rate, best and worst days" },
+    { to: `/dashboard/analytics?account=${encodeURIComponent(challenge.challengeId)}`, label: "Analytics", hint: "This account's win rate, best and worst days" },
   ];
   return (
     <nav aria-label="Account shortcuts" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" data-testid="account-tools">

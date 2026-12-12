@@ -7,7 +7,7 @@ export interface TradeDetails { entryPrice:number|null; exitPrice:number|null; g
 export interface AccountObjectives { profitTarget:{current:number;target:number}; dailyLoss:{current:number;limit:number}; maxLoss:{current:number;limit:number}; minTradingDays:{current:number;target:number}; consistency:{largestWinDay:number;threshold:number}|null }
 export interface PayoutInfo { availableBalance:number; eligibleAmount:number; nextWindow:string; method:string; isEligible:boolean; ineligibleReason:string; history:PayoutRecord[] }
 export interface PayoutRecord { id:string; date:string; amount:number; status:"Pending"|"Approved"|"Paid"|"Rejected"; method:string }
-export interface TradingData { hasAccount:boolean; hasTrades:boolean; trades:Trade[]; objectives:AccountObjectives|null; payout:PayoutInfo|null; loading:boolean; error:string; accountName:string; accountSize:number; balance:number|null; equity:number|null; brokerConnected:boolean; evaluationAt:string }
+export interface TradingData { hasAccount:boolean; hasTrades:boolean; trades:Trade[]; objectives:AccountObjectives|null; payout:PayoutInfo|null; loading:boolean; error:string; accountName:string; accountSize:number; balance:number|null; equity:number|null; brokerConnected:boolean; evaluationAt:string; /** Document id of the challenge these records belong to (absent when there is none). */ challengeId?:string }
 
 export const numeric = (value: unknown): number | null => {
   if ((typeof value !== "number" && typeof value !== "string") || typeof value === "string" && value.trim() === "") return null;
@@ -137,6 +137,7 @@ export function selectTradingData(accounts: DocumentData[], challenges: Document
   const trades = allTrades.filter(t => belongsToAccount(t, challenge, account)).sort((a,b) => Date.parse(b.closeTime) - Date.parse(a.closeTime));
   return {
     hasAccount: Boolean(challenge || account), hasTrades: trades.length > 0, trades,
+    ...(challenge?.id ? { challengeId: String(challenge.id) } : {}),
     objectives: recordedObjectives(challenge), payout: null,
     accountName: String(challenge?.name || account?.login || "No active challenge"),
     accountSize: numeric(challenge?.accountSize) ?? 0,

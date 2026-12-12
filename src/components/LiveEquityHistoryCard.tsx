@@ -26,18 +26,20 @@ const SERIES = [
  * drop from the peak is the one the rules measure. Reads only; honest text
  * while the engine is not connected or no day has ended yet.
  */
-export default function LiveEquityHistoryCard({ challenges, accounts, gateway, keep, periodLabel }: {
+export default function LiveEquityHistoryCard({ challenges, accounts, gateway, keep, periodLabel, preferredChallengeId }: {
   challenges: LiveObjectivesChallenge[];
   accounts: LiveObjectivesAccount[];
   gateway?: TradingGateway;
   /** Day filter from the page's date range. */
   keep?: (day: string) => boolean;
   periodLabel?: string;
+  /** Account shown first (e.g. the one the page analyses) when it runs on FYNX Trade. */
+  preferredChallengeId?: string;
 }) {
   const list = useMemo(() => fynxTradeAccounts(challenges, accounts), [challenges, accounts]);
   const [selected, setSelected] = useState("");
   const [table, setTable] = useState(false);
-  const current = list.find(x => x.challenge.challengeId === selected) ?? list[0];
+  const current = list.find(x => x.challenge.challengeId === selected) ?? list.find(x => x.challenge.challengeId === preferredChallengeId) ?? list[0];
   const engine = useEngine(current?.accountId ?? null, gateway, { pollMs: 30_000, enabled: Boolean(current) });
   const { status, snapshot, error } = engine;
   const history = useMemo(() => snapshot && current

@@ -10,11 +10,11 @@ import { calendarDateOfEngineDay, calendarEquityDays, equityCalendarResults } fr
 import { tradingDate } from "@/lib/tradingCalendar";
 import TradingCalendarCard from "@/components/analytics/TradingCalendarCard";
 
-const mocks = vi.hoisted(() => ({ trades: [] as Trade[], accounts: [] as unknown[], auth: { user: { userId: "u1" } } }));
+const mocks = vi.hoisted(() => ({ trades: [] as Trade[], accounts: [] as unknown[], challengeId: "ch-1" as string | undefined, auth: { user: { userId: "u1" } } }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => mocks.auth }));
 vi.mock("@/hooks/use-trading-data", async () => {
   const actual = await import("@/lib/tradingData");
-  return { useTradingData: () => ({ loading: false, error: "", trades: mocks.trades }), computeAnalytics: actual.computeAnalytics };
+  return { useTradingData: () => ({ loading: false, error: "", trades: mocks.trades, accountName: "$10K 2-Phase", brokerConnected: false, challengeId: mocks.challengeId }), computeAnalytics: actual.computeAnalytics };
 });
 vi.mock("@/services/database", () => ({
   dataService: {
@@ -26,8 +26,10 @@ vi.mock("@/components/AccountEquityHistory", () => ({ default: () => null }));
 vi.mock("@/components/TradingAccess", () => ({ default: () => null }));
 vi.mock("@/components/OrderProgress", () => ({ default: () => null }));
 vi.mock("@/components/LiveTradeAccountCard", () => ({ default: () => null }));
+vi.mock("@/components/LiveEquityHistoryCard", () => ({ default: () => null }));
 vi.mock("recharts", () => ({ ResponsiveContainer: () => null, Area: () => null, AreaChart: () => null, Bar: () => null, BarChart: () => null, Cell: () => null, CartesianGrid: () => null, Tooltip: () => null, XAxis: () => null, YAxis: () => null }));
 import AccountWorkspace from "@/pages/dashboard/AccountWorkspace";
+import Analytics from "@/pages/dashboard/Analytics";
 
 afterEach(cleanup);
 
@@ -161,5 +163,68 @@ describe("account workspace: calendar equity for FYNX Trade accounts", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Analysis/ }));
     expect(screen.getByTestId("trading-calendar")).toBeInTheDocument();
     expect(screen.queryByTestId("calendar-view")).toBeNull();
+  });
+});
+
+describe("dashboard Analytics: calendar equity for the FYNX Trade account the page shows", () => {
+  const gateway = (snap: Snapshot) => {
+    const g = { status: vi.fn(async () => ({ connected: true, priceFeed: true, execution: false, message: "Prices live, trading not open" })), snapshot: vi.fn(async () => snap) };
+    return g as unknown as TradingGateway & typeof g;
+  };
+  const renderAnalytics = (g: TradingGateway) => render(<MemoryRouter><Analytics gateway={g} /></MemoryRouter>);
+
+  it("offers the equity view with the trading server's end-of-day records for that account", async () => {
+    mocks.trades = [trade("2026-12-02T10:00:00Z", 100)];
+    mocks.accounts = [{ accountId: "acc1", challengeId: "ch-1", platform: "FYNX Trade" }];
+    mocks.challengeId = "ch-1";
+    const g = gateway({ state: state(), metrics: metrics(), quotes: {} });
+    renderAnalytics(g);
+    fireEvent.click(await screen.findByRole("button", { name: "Equity with open trades" }));
+    expect(screen.getByTestId("calendar-day-2026-12-03")).toHaveTextContent("-$50");
+    expect(g.snapshot).toHaveBeenCalledWith("acc1");
+  });
+
+  it("follows the page's date range", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T12:00:00Z"));
+    try {
+      mocks.trades = [trade("2026-12-02T10:00:00Z", 100), trade("2026-12-06T10:00:00Z", 10)];
+      mocks.accounts = [{ accountId: "acc1", challengeId: "ch-1", platform: "FYNX Trade" }];
+      mocks.challengeId = "ch-1";
+      renderAnalytics(gateway({ state: state(), metrics: metrics(), quotes: {} }));
+      fireEvent.click(await screen.findByRole("button", { name: "Equity with open trades" }));
+      expect(screen.getByTestId("calendar-day-2026-12-03")).toBeInTheDocument();
+      expect(screen.getByTestId("calendar-day-2026-12-02")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "7D" }));
+      fireEvent.click(screen.getByRole("button", { name: "Equity with open trades" }));
+      // Days before the last 7 drop out of the equity view too; the ones inside stay.
+      expect(screen.queryByTestId("calendar-day-2026-12-02")).toBeNull();
+      expect(screen.getByTestId("calendar-day-2026-12-03")).toBeInTheDocument();
+      expect(screen.getByTestId("calendar-day-2026-12-06")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never reads the engine when the page's account is on another platform or is a different account", async () => {
+    mocks.trades = [trade("2026-12-02T10:00:00Z", 100)];
+    // FYNX Trade account exists, but the page shows another challenge's records.
+    mocks.accounts = [{ accountId: "acc1", challengeId: "ch-1", platform: "FYNX Trade" }];
+    mocks.challengeId = "ch-2";
+    const other = gateway({ state: state(), metrics: metrics(), quotes: {} });
+    renderAnalytics(other);
+    expect(await screen.findByTestId("trading-calendar")).toBeInTheDocument();
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByTestId("calendar-view")).toBeNull();
+    expect(other.snapshot).not.toHaveBeenCalled();
+    cleanup();
+
+    mocks.accounts = [{ accountId: "acc1", challengeId: "ch-1", platform: "MT5" }];
+    mocks.challengeId = "ch-1";
+    const mt5 = gateway({ state: state(), metrics: metrics(), quotes: {} });
+    renderAnalytics(mt5);
+    expect(await screen.findByTestId("trading-calendar")).toBeInTheDocument();
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.queryByTestId("calendar-view")).toBeNull();
+    expect(mt5.status).not.toHaveBeenCalled();
+    expect(mt5.snapshot).not.toHaveBeenCalled();
   });
 });
