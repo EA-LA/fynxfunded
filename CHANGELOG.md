@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-12 02:30 UTC — [autopilot] Trading calendar: see each day's equity with open trades
+
+- On an account's page (Analysis tab), the Trading calendar of a FYNX Trade account now has a switch: "Closed trades" (as before) or "Equity with open trades".
+- The equity view shows how much the account's equity really moved each day, including trades that were still open and swap, straight from the trading server's end-of-day records, plus today so far. The month summary, best and worst day follow it.
+- Tap any day to see the trading server's figures: balance and equity at the end of the day, equity at the start, what closed that day, what the open trades were worth, the lowest equity and the trades held overnight.
+- Nothing is guessed: a day whose starting equity was not recorded is left out and the calendar says how many. Accounts on other platforms are unchanged.
+- Ready for when the trading server is connected: it uses the records the server already writes every day at 22:00 UTC; nothing to switch on.
+- See it: https://www.fynxfunded.com/dashboard/accounts (open a FYNX Trade account → Analysis)
+
 ## 2026-12-11 22:40 UTC — [autopilot] FYNX Trade: close all opposite trades on a pair at once
 
 - In the trading terminal's Positions tab, each pair where you hold both buys and sells now gets a "Close opposite EURUSD" (etc.) button next to Close all / winning / losing.
